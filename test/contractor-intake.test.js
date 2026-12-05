@@ -12,8 +12,10 @@ test('signed payee intake, encrypted storage, one-time finance access',async t=>
  const accepted={id:'a',acceptance:{email:'test@example.invalid',hash:'signed-version'},email:'test@example.invalid',name:'Example',eventKey:'Test'};
  const data={agreements:[accepted,{id:'unsigned',email:'unsigned@example.invalid'}]};
  const store={read:()=>data,mutate:fn=>fn(data)},handlers=new Map(),mail=[];
- const k=crypto.randomBytes(32),env={KV_CONTRACTOR_VAULT_KEY_V1:k.toString('base64'),OWNER_EMAIL:'finance@example.invalid',RESEND_API_KEY:'test'};
- const auth=()=>{},owner=()=>{};registerContractorIntake({get:()=>{},post:(p,...handlersForPath)=>handlers.set(p,handlersForPath)},{store,dir,auth,owner,env,send:async m=>{mail.push(m);return {status:'accepted'}}});
+ const k=crypto.randomBytes(32),env={KV_CONTRACTOR_VAULT_KEY_V1:k.toString('base64'),OWNER_EMAIL:'finance@example.invalid',RESEND_API_KEY:'test',KV_INTAKE_RECEIPTS_ENABLED:'1'};
+ const auth=()=>{},owner=()=>{}; let receiptProviderStatus='accepted';
+ const install=()=>registerContractorIntake({get:()=>{},post:(p,...handlersForPath)=>handlers.set(p,handlersForPath)},{store,dir,auth,owner,env,send:async m=>{mail.push(m);return {status:m.subject==='KV Live payment setup received'?receiptProviderStatus:'accepted',messageId:'synthetic-resend-id'}}});
+ install();
  async function call(action,body,admin=false,sessionToken='owner-session'){
  const handlersForPath=handlers.get((admin?'/api/performance-agreements/finance/':'/api/contractor-intake/')+action);
  if(admin)assert.deepEqual(handlersForPath.slice(0,-1),[auth,owner]);
@@ -28,16 +30,43 @@ test('signed payee intake, encrypted storage, one-time finance access',async t=>
  assert.equal((await call('approve-vendor',vendorInput,true)).statusCode,409);
  const vendorToken=(await admin('invite',vendor.id)).value.url.split('#')[1];
  assert.equal((await call('code',{token:vendorToken})).statusCode,200);
- assert.equal(mail.pop().to,vendorInput.email);
- const invite=async()=>(await admin('invite')).value.url.split('#')[1],old=await invite(),token=await invite();
+ const vendorCodeMail=mail.pop();assert.equal(vendorCodeMail.to,vendorInput.email);
+ const vendorVerificationCode=vendorCodeMail.text.match(/\b\d{8}\b/)[0];
+ const invite=async()=>{const v=(await admin('invite')).value;assert.ok(Date.parse(v.expiresAt)-Date.now()>=5*86400000);return v.url.split('#')[1];};
+ const old=await invite(),token=await invite();
  assert.equal((await call('code',{token:old})).statusCode,403);
  await call('code',{token});assert.equal(mail.at(-1).to,accepted.email);const code=mail.at(-1).text.match(/\b\d{8}\b/)[0];
  assert.equal((await call('verify',{token,code:'00000000'})).statusCode,403);
- const session=(await call('verify',{token,code})).value.session;assert.ok(session);
+ install(); // A process restart keeps the persisted, still-valid verification code.
+ const verifiedSetup=(await call('verify',{token,code})).value;
+ const session=verifiedSetup.session;assert.ok(session);
+ assert.ok(Date.parse(verifiedSetup.expiresAt)-Date.now()>59*60000);
+ install(); // The same verified session still works after another restart.
+
  assert.equal((await call('verify',{token,code})).statusCode,403);
  const payload={session,usPerson:true,completedW9:true,consent:true,pdf:Buffer.from('%PDF-1.4\nTest only\n%%EOF').toString('base64'),holder:'Sample Payee',signature:'Sample Payee',account:'000000123456',confirmAccount:'000000123456',routing:'021000021',type:'Checking'};
  assert.equal((await call('submit',{...payload,routing:'123456789'})).statusCode,400);
- assert.equal((await call('submit',payload)).statusCode,200);assert.equal((await call('submit',payload)).statusCode,403);
+ const received=await call('submit',payload);
+ assert.equal(received.statusCode,200);assert.equal(received.value.received,true);
+ assert.equal(received.value.emailStatus,'accepted');assert.match(received.value.receiptId,/^[0-9a-f-]{36}$/);
+ const receiptEmail=mail.at(-1);assert.equal(receiptEmail.subject,'KV Live payment setup received');
+ assert.equal(receiptEmail.to,accepted.email);assert.ok(receiptEmail.text.includes(received.value.receiptId));
+ for(const field of [payload.account,payload.routing,payload.pdf])assert.ok(!receiptEmail.text.includes(field));
+ assert.match(receiptEmail.text,/does not mean payment was approved or sent/);
+ install();
+ const mailCount=mail.length, filesBefore=fs.readdirSync(path.join(dir,'contractor-vault-v1')).length;
+ assert.deepEqual((await call('submit',{session})).value,received.value);
+ assert.equal(mail.length,mailCount);
+ assert.equal(fs.readdirSync(path.join(dir,'contractor-vault-v1')).length,filesBefore);
+ assert.equal((await call('code',{token})).statusCode,403);
+ // A provider failure never rolls back the encrypted packet.
+ const vendorSession=(await call('verify',{token:vendorToken,code:vendorVerificationCode})).value.session;
+ receiptProviderStatus='failed';
+ const failedMail=await call('submit',{...payload,session:vendorSession});
+ assert.equal(failedMail.statusCode,200);assert.equal(failedMail.value.received,true);
+ assert.equal(failedMail.value.emailStatus,'pending');assert.ok(data.financeVendors[0].intake.record);
+ data.financeVendors[0].intake={};
+ receiptProviderStatus='accepted';
  assert.equal((await admin('deposit-report')).statusCode,409);
  await admin('set-report-enabled','a',{enabled:true});
  const report=(await admin('deposit-report')).value;
