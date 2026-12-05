@@ -168,6 +168,7 @@ app.post('/api/webhook', express.raw({type:'application/json'}), async (req,res)
 });
 
 app.use(['/api/marketing/import','/api/marketing/clean-csv'],auth,owner,express.json({limit:'24mb'}));
+app.use('/api/contractor-intake/submit',express.json({limit:'6mb'}));
 app.use(express.json({limit:'2mb'}));
 const memberAuth=registerMemberRoutes(app,{dataDir:runtimeDataDir,readStore,baseUrl,stripe});
 const customerCheckout=createCustomerCheckout({readStore,writeStore,stripe,finalizers:{ticket:finalizeSession,donation:finalizeDonationSession,apparel:async session=>{const d=readStore();await finalizeShopSession(d,session,{id,queueConfirmation:async order=>{writeStore(d);await deliverShopConfirmation({order,apiKey:process.env.RESEND_API_KEY,from:process.env.SHOP_EMAIL_FROM||'Kingdom Vibe Shop <shop@tickets.kvnlive.com>'});persistShopEmail(order);}});}}});
