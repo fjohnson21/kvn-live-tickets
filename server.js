@@ -168,7 +168,16 @@ app.post('/api/webhook', express.raw({type:'application/json'}), async (req,res)
 });
 
 app.use(['/api/marketing/import','/api/marketing/clean-csv'],auth,owner,express.json({limit:'24mb'}));
-app.use('/api/contractor-intake/submit',express.json({limit:'6mb'}));
+function intakeJson(limit){
+ const parse=express.json({limit});
+ return (req,res,next)=>parse(req,res,error=>{
+  if(!error)return next();
+  const status=error.status===413?413:400;
+  res.set('Cache-Control','no-store').status(status).json({error:status===413?'The secure form exceeded the size limit.':'The secure form could not be read. Please try again.'});
+ });
+}
+app.use('/api/contractor-intake/submit',intakeJson('6mb'));
+app.use('/api/contractor-intake/w9',intakeJson('16kb'));
 app.use(express.json({limit:'2mb'}));
 const memberAuth=registerMemberRoutes(app,{dataDir:runtimeDataDir,readStore,baseUrl,stripe});
 const customerCheckout=createCustomerCheckout({readStore,writeStore,stripe,finalizers:{ticket:finalizeSession,donation:finalizeDonationSession,apparel:async session=>{const d=readStore();await finalizeShopSession(d,session,{id,queueConfirmation:async order=>{writeStore(d);await deliverShopConfirmation({order,apiKey:process.env.RESEND_API_KEY,from:process.env.SHOP_EMAIL_FROM||'Kingdom Vibe Shop <shop@tickets.kvnlive.com>'});persistShopEmail(order);}});}}});

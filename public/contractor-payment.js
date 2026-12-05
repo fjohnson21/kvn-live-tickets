@@ -5,7 +5,8 @@ const token=/^[a-f0-9]{64}$/.test(invite)?invite:'';
 const receiptKey='kv-contractor-receipt-v1';
 const states=new Set(['payment','review']);
 const pdfLimit=4*1024*1024;
-let session=null,busy=false,renewing=false;
+let session=null,busy=false,renewing=false,w9Enabled=false,w9Signed=false,w9SignedAt='';
+const w9Form=el('electronicW9');
 
 // Never retain an invitation or banking/tax inputs in browser storage or history.
 if(location.hash) history.replaceState(null,'',location.pathname);
@@ -36,6 +37,8 @@ function showReceipt(data,kind,remember=true){
   try{sessionStorage.setItem(receiptKey,JSON.stringify(receipt));}catch{}
  }
  el('deposit').reset();
+ w9Form.reset();
+ status('w9Status','');
  el('verify').reset();
  el('taxStatus').value='';
  el('person').textContent='';
@@ -79,6 +82,7 @@ async function post(action,body){
   if(e.status)throw e;
   throw new Error(action==='submit'
    ?'We couldn’t confirm receipt. Keep this page open and check for a confirmation email before trying again.'
+   :action==='w9'?'We couldn’t confirm your W-9 was received. Keep this page open and try again. An already-signed W-9 won’t be replaced.'
    :'We couldn’t reach the portal. Check your connection and try again.');
  }finally{clearTimeout(timer);}
 }
@@ -91,26 +95,59 @@ function bind(id,target,loading,fn){
   busy=true;
   const button=form?node.querySelector('button[type=submit]'):node;
   button.disabled=true;
+  el('taxStatus').disabled=true;
+  el('w9Method').disabled=true;
   node.setAttribute('aria-busy','true');
   status(target,loading);
   try{await fn(node);}
   catch(err){
    status(target,err.message);
-   if(['deposit','refer'].includes(id)&&err.status===403){
+   if(['deposit','refer','electronicW9'].includes(id)&&err.status===403){
     session=null;
     if(token)el('verifyAgain').hidden=false;
    }
-  }finally{button.disabled=false;node.removeAttribute('aria-busy');busy=false;}
+  }finally{button.disabled=false;el('taxStatus').disabled=w9Signed;el('w9Method').disabled=false;node.removeAttribute('aria-busy');busy=false;}
  });
+}
+function w9Fields(){
+ const f=w9Form.elements;
+ const llc=f.classification.value==='llc';
+ const other=f.classification.value==='other';
+ el('llcRow').hidden=f.llcClass.disabled=!llc;
+ f.llcClass.required=llc;
+ el('otherRow').hidden=f.otherClass.disabled=!other;
+ f.otherClass.required=other;
+ el('foreignOwnersRow').hidden=f.foreignOwners.disabled=!(
+  ['partnership','trust_estate'].includes(f.classification.value)||(llc&&f.llcClass.value==='P'));
+ el('exemptions').hidden=f.exemptPayeeCode.disabled=f.fatcaCode.disabled=f.classification.value==='individual';
+ el('certification2').classList.toggle('struck',f.backupWithholding.checked);
+ el('crossedOut').hidden=!f.backupWithholding.checked;
 }
 function taxPath(){
  const domestic=el('taxStatus').value==='us';
+ const electronic=domestic&&w9Enabled&&!w9Signed&&el('w9Method').value==='electronic';
+ const upload=domestic&&!electronic&&!w9Signed;
+ el('taxStatus').disabled=w9Signed||busy;
  el('foreign').hidden=el('taxStatus').value!=='review';
- el('deposit').hidden=!domestic;
- el('taxFields').disabled=el('bankFields').disabled=!domestic;
- status('submitStatus','');
+ el('taxMethod').hidden=!domestic||!w9Enabled||w9Signed;
+ w9Form.hidden=el('electronicFields').disabled=!electronic;
+ el('deposit').hidden=el('bankFields').disabled=!domestic||electronic;
+ el('taxFields').hidden=el('taxFields').disabled=!upload;
+ status('signedW9',domestic&&w9Signed?'Form W-9 signed and received'+(Number.isFinite(Date.parse(w9SignedAt))?' on '+new Date(w9SignedAt).toLocaleDateString():'')+'. Now authorize direct deposit separately.':'');
+ w9Fields();
 }
-el('taxStatus').addEventListener('change',taxPath);
+el('taxStatus').addEventListener('change',()=>{
+ if(el('taxStatus').value!=='us'){w9Form.reset();el('deposit').reset();}
+ status('w9Status','');status('submitStatus','');
+ taxPath();
+});
+el('w9Method').addEventListener('change',()=>{
+ if(el('w9Method').value==='upload')w9Form.reset();
+ else el('deposit').reset();
+ status('w9Status','');status('submitStatus','');
+ taxPath();
+});
+w9Form.addEventListener('change',w9Fields);
 bind('send','sendStatus','Sending code…',async()=>{
  const d=await post('code',{token});
  el('verify').hidden=false;
@@ -130,10 +167,17 @@ bind('verify','sendStatus','Verifying…',async form=>{
  el('login').hidden=true;
  el('setup').hidden=false;
  el('verifyAgain').hidden=true;
- if(!renewing)taxPath();
+ w9Enabled=d.w9EsignEnabled===true;
+ w9Signed=d.w9Signed===true;
+ w9SignedAt=d.w9SignedAt||'';
+ if(w9Signed){w9Form.reset();el('taxStatus').value='us';}
+ else if(!renewing)el('w9Method').value=w9Enabled?'electronic':'upload';
+ if(!w9Enabled&&!w9Signed){w9Form.reset();el('w9Method').value='upload';}
+ taxPath();
  renewing=false;
  status('submitStatus','');
- focus('setupTitle');
+ status('w9Status','');
+ focus(w9Signed?'depositTitle':'setupTitle');
 });
 el('verifyAgain').addEventListener('click',()=>{
  if(!token||busy)return;
@@ -153,6 +197,26 @@ bind('refer','submitStatus','Requesting tax review…',async()=>{
  const d=await post('review',{session});
  showReceipt(d,'review');
 });
+bind('electronicW9','w9Status','Signing and submitting your W-9…',async form=>{
+ if(!session)throw new Error('Verify your email again before continuing.');
+ if(!w9Enabled||w9Signed||el('taxStatus').value!=='us'||el('w9Method').value!=='electronic')throw new Error('Choose the correct W-9 path before continuing.');
+ const f=form.elements;
+ const val=n=>f[n].disabled?'':f[n].value.trim();
+ const w9={name:val('name'),businessName:val('businessName'),classification:val('classification'),
+  llcClass:val('llcClass'),otherClass:val('otherClass'),foreignOwners:!f.foreignOwners.disabled&&f.foreignOwners.checked,
+  exemptPayeeCode:val('exemptPayeeCode'),fatcaCode:val('fatcaCode').toUpperCase(),address:val('address'),
+  city:val('city'),state:val('state').toUpperCase(),postalCode:val('postalCode'),accountNumbers:val('accountNumbers'),
+  tinType:val('tinType'),tin:val('tin'),backupWithholding:f.backupWithholding.checked,
+  certify:f.certify.checked,electronicConsent:f.electronicConsent.checked,signature:val('signature')};
+ const d=await post('w9',{session,w9});
+ if(d.ok!==true||d.w9Signed!==true)throw new Error('We couldn’t confirm that your Form W-9 was signed.');
+ w9Signed=true;
+ w9SignedAt=d.w9SignedAt||'';
+ form.reset();
+ taxPath();
+ status('w9Status','');
+ focus('depositTitle');
+});
 function readPDF(file){
  return new Promise((resolve,reject)=>{
   const reader=new FileReader();
@@ -165,10 +229,10 @@ bind('deposit','submitStatus','Submitting to Finance. Keep this page open…',as
  if(!session)throw new Error('Verify your email again before continuing.');
  if(el('taxStatus').value!=='us')throw new Error('Choose the right tax document path first.');
  const f=form.elements,file=f.pdf.files[0];
- if(!file||!file.size||file.size>pdfLimit)throw new Error('Choose a completed signed W-9 PDF up to 4 MiB.');
+ if(!w9Signed&&(!file||!file.size||file.size>pdfLimit))throw new Error('Choose a completed signed W-9 PDF up to 4 MiB.');
  if(f.account.value!==f.confirmAccount.value)throw new Error('The account numbers must match.');
- const pdf=await readPDF(file);
- const d=await post('submit',{session,pdf,usPerson:true,completedW9:f.w9.checked,holder:f.holder.value.trim(),type:f.type.value,routing:f.routing.value,account:f.account.value,confirmAccount:f.confirmAccount.value,signature:f.signature.value.trim(),consent:f.consent.checked});
+ const tax=w9Signed?{w9Method:'electronic'}:{w9Method:'upload',pdf:await readPDF(file),completedW9:f.w9.checked};
+ const d=await post('submit',{session,...tax,usPerson:true,holder:f.holder.value.trim(),type:f.type.value,routing:f.routing.value,account:f.account.value,confirmAccount:f.confirmAccount.value,signature:f.signature.value.trim(),consent:f.consent.checked});
  if(d.received!==true&&d.ok!==true)throw new Error('Receipt couldn’t be confirmed. Check for a confirmation email before trying again.');
  showReceipt(d,'payment');
 });

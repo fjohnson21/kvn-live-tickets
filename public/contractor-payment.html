@@ -23,12 +23,14 @@ button:disabled{opacity:.55}
 button.secondary{background:#eee;color:#222}
 a{color:#812029}
 button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible{outline:3px solid #176699;outline-offset:2px}
-#notice,#sendStatus,#submitStatus{font-weight:600;margin:12px 0}
+#notice,#sendStatus,#submitStatus,#w9Status{font-weight:600;margin:12px 0}
 [hidden]{display:none!important}
 .muted{color:#555}.step{color:#812029;font-weight:750;font-size:.86rem;text-transform:uppercase;letter-spacing:.06em}
 .notice{border-left:4px solid #95232b;padding:8px 14px;background:#faf4f4}
 .check{display:flex;gap:9px;align-items:flex-start}
 .check input{margin-top:.42em}
+.struck{text-decoration:line-through}
+li+li{margin-top:.4em}
 .summary{background:#f8f7f6;padding:12px 15px;border-radius:6px}
 fieldset{padding:0;margin:20px 0;border:0;min-inline-size:0}
 fieldset+fieldset{border-top:1px solid #ddd;padding-top:15px}
@@ -63,9 +65,9 @@ dl.reference dd{margin:0;overflow-wrap:anywhere}
 <p class="step">Step 2 of 3</p>
 <h3>Choose your tax document path</h3>
 <label>Are you a U.S. person for federal tax purposes?
-<select id="taxStatus" aria-controls="foreign deposit">
+<select id="taxStatus" aria-controls="foreign taxMethod electronicW9 deposit">
 <option value="">Choose your tax status</option>
-<option value="us">Yes. I’ll upload a signed Form W-9.</option>
+<option value="us">Yes. I need to provide a Form W-9.</option>
 <option value="review">No, or I’m unsure. I need finance review.</option>
 </select>
 </label>
@@ -73,6 +75,63 @@ dl.reference dd{margin:0;overflow-wrap:anywhere}
 <p>Finance will review which tax documents you need. Don’t upload a W-9 or enter bank details on this path.</p>
 <button id="refer" type="button">Request tax review</button>
 </div>
+
+<div id="taxMethod" hidden>
+<label>How would you like to provide your Form W-9?
+<select id="w9Method" aria-controls="electronicW9 deposit">
+<option value="electronic">Complete and e-sign Form W-9</option>
+<option value="upload">Upload a signed W-9 PDF</option>
+</select></label>
+</div>
+<p id="signedW9" class="summary" role="status" hidden></p>
+
+<form id="electronicW9" autocomplete="off" hidden>
+<fieldset id="electronicFields" disabled>
+<h3 id="w9Title">Complete and e-sign Form W-9</h3>
+<p>Form W-9 (Rev. March 2024) for Kingdom Vibe, Inc. Use the <a href="https://www.irs.gov/pub/irs-pdf/fw9.pdf" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">official IRS instructions</a> if you need help choosing the correct entries.</p>
+<label>1. Name of entity or individual<input name="name" maxlength="100" required></label>
+<p class="muted">Sole proprietors and disregarded entities: enter the owner’s name on line 1 and the business name on line 2.</p>
+<label>2. Business or disregarded entity name, if different<input name="businessName" maxlength="100"></label>
+<label>3a. Federal tax classification of the name on line 1
+<select name="classification" required>
+<option value="">Choose the federal tax classification</option>
+<option value="individual">Individual or sole proprietor</option><option value="c_corp">C corporation</option><option value="s_corp">S corporation</option><option value="partnership">Partnership</option><option value="trust_estate">Trust or estate</option><option value="llc">LLC (not a disregarded entity)</option><option value="other">Other (see IRS instructions)</option>
+</select></label>
+<label id="llcRow" hidden>LLC tax classification<select name="llcClass" disabled><option value="">Choose the LLC classification</option><option value="C">C corporation</option><option value="S">S corporation</option><option value="P">Partnership</option></select></label>
+<label id="otherRow" hidden>Other tax classification<input name="otherClass" maxlength="50" disabled></label>
+<label class="check" id="foreignOwnersRow" hidden><input name="foreignOwners" type="checkbox" disabled><span>3b. I am providing this form to a partnership, trust, or estate in which I have an ownership interest, and I have foreign partners, owners, or beneficiaries.</span></label>
+<div id="exemptions">
+<p class="muted">4. Exemptions apply only to certain entities, not individuals. Use the IRS instructions to determine whether a code applies.</p>
+<label>Exempt payee code, if any<input name="exemptPayeeCode" inputmode="numeric" maxlength="2" pattern="[1-9]|1[0-3]"></label>
+<label>FATCA exemption code, if any (accounts maintained outside the U.S.)<input name="fatcaCode" maxlength="1" pattern="[A-Ma-m]"></label>
+</div>
+<label>5. Mailing address, including apartment or suite<input name="address" maxlength="100" required></label>
+<label>6. City<input name="city" maxlength="65" required></label>
+<label>State or territory<input name="state" maxlength="2" pattern="[A-Za-z]{2}" required></label>
+<label>ZIP code<input name="postalCode" inputmode="numeric" maxlength="10" pattern="[0-9]{5}(-[0-9]{4})?" required></label>
+<label>7. Requester account numbers, if applicable<input name="accountNumbers" maxlength="70" placeholder="Do not enter bank account details"></label>
+<h3>Part I. Taxpayer identification number (TIN)</h3>
+<p class="muted">Use the TIN for the name on line 1. If these options don’t fit your situation, use the signed PDF option or contact Finance for help. Do not email your TIN.</p>
+<label>Type of taxpayer ID<select name="tinType" required><option value="">Choose the taxpayer ID type</option><option value="SSN">Social Security number (SSN)</option><option value="EIN">Employer identification number (EIN)</option></select></label>
+<label>Taxpayer ID (9 digits, no dashes)<input name="tin" type="password" inputmode="numeric" maxlength="9" pattern="[0-9]{9}" autocomplete="off" required></label>
+<h3>Part II. Certification</h3>
+<label class="check"><input name="backupWithholding" type="checkbox"><span>The IRS has notified me that I am currently subject to backup withholding because I failed to report all interest and dividends on my tax return. Checking this box crosses out item 2.</span></label>
+<p>Under penalties of perjury, I certify that:</p>
+<ol>
+<li>The number shown on this form is my correct taxpayer identification number (or I am waiting for a number to be issued to me); and</li>
+<li><span id="certification2">I am not subject to backup withholding because (a) I am exempt from backup withholding, or (b) I have not been notified by the Internal Revenue Service (IRS) that I am subject to backup withholding as a result of a failure to report all interest or dividends, or (c) the IRS has notified me that I am no longer subject to backup withholding; and</span> <strong id="crossedOut" hidden>Item 2 crossed out.</strong></li>
+<li>I am a U.S. citizen or other U.S. person (defined below); and</li>
+<li>The FATCA code(s) entered on this form (if any) indicating that I am exempt from FATCA reporting is correct.</li>
+</ol>
+<p class="muted">For this form, a U.S. person includes a U.S. citizen or resident alien, certain entities organized in the United States, a domestic estate, or a domestic trust. See the official IRS instructions for the full definition and Part II instructions.</p>
+<label class="check"><input name="certify" type="checkbox" required><span>I have reviewed my Form W-9 information and agree to the applicable certification statements above under penalties of perjury.</span></label>
+<p class="notice">Electronic signature applies only to this Form W-9 and not to direct deposit. By typing your full legal name and selecting “Sign and submit Form W-9,” you consent to submit and sign this tax record electronically. You may choose the signed PDF option instead. Contact Finance to request a copy without sending tax details by email.</p>
+<label class="check"><input name="electronicConsent" type="checkbox" required><span>I consent to sign and submit this Form W-9 electronically.</span></label>
+<label>Type your full legal name to sign Form W-9<input name="signature" maxlength="100" required></label>
+<button type="submit">Sign and submit Form W-9</button>
+</fieldset>
+</form>
+<p id="w9Status" role="status" aria-live="polite" hidden></p>
 
 <form id="deposit" autocomplete="off" hidden>
 <fieldset id="taxFields" disabled>
@@ -85,7 +144,7 @@ dl.reference dd{margin:0;overflow-wrap:anywhere}
 
 <fieldset id="bankFields" disabled>
 <p class="step">Step 3 of 3</p>
-<h3>Authorize direct deposit</h3>
+<h3 id="depositTitle" tabindex="-1">Authorize direct deposit</h3>
 <label>Account holder name<input name="holder" maxlength="150" required></label>
 <label>Account type<select name="type" required><option value="">Choose the account type</option><option value="Checking">Checking</option><option value="Savings">Savings</option></select></label>
 <label>ABA routing number<input name="routing" inputmode="numeric" pattern="[0-9]{9}" maxlength="9" autocomplete="off" required></label>
