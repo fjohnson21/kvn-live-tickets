@@ -14,3 +14,36 @@ test('sync rejects corrupt hashes without modifying existing state',async t=>{co
 test('incomplete legacy snapshot invalidates sync health immediately and blocks send',async t=>{const f=await fixture(t,{sourceLookup:async()=>({contracts:[{id:'l1',eventKey:'legacy',name:'A',email:'a@example.com',text:'terms',hash:digest('terms'),views:null}]})}),a=await make(f),url='/api/performance-agreements/'+a.id;await f.req(url+'/approve',{hash:a.hash,confirm:true});assert.equal((await f.req('/api/performance-agreements/sync',{})).status,502);assert.equal(f.store.read().sync.healthy,false);assert.equal((await f.req(url+'/send',{hash:a.hash,confirm:true})).status,409);assert.equal(f.sent.length,0)});
 test('send rechecks event/recipient duplicates after draft approval',async t=>{const f=await fixture(t),a=await make(f),url='/api/performance-agreements/'+a.id;await f.req(url+'/approve',{hash:a.hash,confirm:true});f.store.mutate(d=>d.agreements.push({...structuredClone(d.agreements[0]),id:'external',source:'external'}));assert.equal((await f.req(url+'/send',{hash:a.hash,confirm:true})).status,409);assert.equal(f.sent.length,0)});
 test('verification attempt with uncertain provider result remains inspectable without code disclosure',async t=>{const messages=[];const f=await fixture(t,{send:async p=>{messages.push(p);return messages.length===1?{status:'accepted',messageId:'one'}:{status:'unknown'}}}),a=await make(f),url='/api/performance-agreements/'+a.id;await f.req(url+'/approve',{hash:a.hash,confirm:true});await f.req(url+'/send',{hash:a.hash,confirm:true});const token=messages[0].text.match(/#token=([\w-]+)/)[1];assert.equal((await f.req('/api/performance-agreements/public/code',{token},false)).status,502);const evidence=await(await f.req(url+'/evidence')).json(),code=messages[1].text.match(/\b\d{6}\b/)[0];assert.equal(evidence.verificationAttempts[0].status,'unknown');assert.ok(!JSON.stringify(evidence).includes(code));assert.ok(!JSON.stringify(evidence).includes(token))});
+
+test('only an owner can log mailed receipt for exact imported terms; payment invites unlock without pretending e-signature',async t=>{
+ const f=await fixture(t,{env:{DATA_DIR:'/tmp',KV_CONTRACTOR_VAULT_KEY_V1:Buffer.alloc(32,7).toString('base64'),OWNER_EMAIL:'finance@example.test',RESEND_API_KEY:'mock'}});
+ const c={id:'legacy-mail',name:'Paper Recipient',email:'paper@example.test',eventKey:'fixture-event',text:'Fixture terms only.',views:null};
+ c.hash=digest(c.text);f.store.mutate(d=>{d.agreements.push({...c,externalId:'l1',source:'external',versions:[{number:3,text:c.text,hash:c.hash}],attempts:[],acceptance:null})});
+ const id=c.id, root='/api/performance-agreements/', endpoint=root+id+'/record-mailed-receipt', finance=root+'finance/';
+ const body={name:c.name,email:c.email,eventKey:c.eventKey,version:3,hash:c.hash,confirm:true,receivedOn:''};
+ const send=(path,b,owner=true,origin='https://kvnlive.com')=>f.req(path,b,owner,origin);
+ assert.equal((await send(finance+'invite',{id})).status,409);
+ assert.equal((await f.req(endpoint,body,false)).status,401);
+ assert.equal((await f.req(endpoint,body,true,'https://other.example')).status,403);
+ assert.equal((await f.req(endpoint,{...body,hash:digest('different terms')})).status,409);
+ assert.equal((await f.req(endpoint,{...body,email:'different@example.test'})).status,409);
+ assert.equal((await f.req(endpoint,{...body,confirm:false})).status,400);
+ assert.equal((await f.req(endpoint,{...body,receivedOn:'2039-02-31'})).status,400);
+ const r=await f.req(endpoint,body);assert.equal(r.status,200);const row=await r.json();
+ assert.equal(row.acceptedAt,null);assert.equal(row.mailedReceipt.method,'signed_by_mail');
+ assert.equal(row.mailedReceipt.receivedOn,null);assert.equal(row.mailedReceipt.recordedBy,'o');assert.ok(row.mailedReceipt.recordedAt);
+ assert.equal((await f.req(endpoint,body)).status,200);
+ assert.equal(f.store.read().agreements[0].mailedReceipts.length,1);
+ assert.equal(f.store.read().agreements[0].acceptance,null);
+ assert.equal(f.store.read().agreements[0].versions[0].text,c.text);
+ const inv=await send(finance+'invite',{id});assert.equal(inv.status,200);
+ const token=(await inv.json()).url.split('#')[1];
+ assert.equal(f.sent.length,0);
+ assert.equal((await send('/api/contractor-intake/code',{token},false)).status,200);
+ assert.equal(f.sent[0].to,c.email);
+ f.store.mutate(d=>d.agreements[0].versions.push({number:4,text:'Revised',hash:digest('Revised')}));
+ assert.equal((await send('/api/contractor-intake/code',{token},false)).status,403);
+ assert.equal((await send(finance+'invite',{id})).status,409);
+ const evidence=await(await f.req(root+id+'/evidence')).json();
+ assert.equal(evidence.mailedReceipt,null);assert.equal(evidence.mailedReceiptHistory.length,1);
+});
