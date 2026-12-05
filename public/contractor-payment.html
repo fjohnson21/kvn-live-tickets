@@ -1,10 +1,176 @@
-<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><meta name="robots" content="noindex,nofollow"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'"><title>KV Live | Contractor payment setup</title>
-<style>*{box-sizing:border-box}body{margin:0;color:#1c1d1e;background:#f4f3f1;font:16px/1.5 system-ui,sans-serif}header{background:#161616;color:white;padding:16px 5vw;font-weight:700}main{max-width:670px;margin:36px auto;padding:0 18px}section{background:white;border:1px solid #ddd;padding:24px;border-radius:12px;margin:18px 0}h1{line-height:1.1;letter-spacing:-.04em;font-size:38px}label{display:block;margin:14px 0}input:not([type=checkbox]),select{width:100%;padding:10px;font:inherit;border:1px solid #888;border-radius:5px}button{background:#95232b;color:white;font:inherit;font-weight:650;padding:10px 16px;border:0;border-radius:6px;cursor:pointer}button:disabled{opacity:.55}#notice{font-weight:600}a{color:#812029}</style>
-<header>KV LIVE &nbsp; / &nbsp; Kingdom Vibe, Inc.</header><main><h1>Contractor payment setup</h1><p id="notice" role="status" aria-live="polite"></p>
-<section id="login"><h2>Verify your email</h2><p>Use the private link provided by Production. Your verification code goes to the email associated with your payment setup.</p><button id="send">Send verification code</button><form id="verify" hidden><label>Email verification code<input name="code" inputmode="numeric" autocomplete="one-time-code" required pattern="[0-9]{8}"></label><button>Continue</button></form></section>
-<section id="setup" hidden><h2 id="person"></h2><p>Kingdom Vibe, Inc. requests Form W-9 to identify the payee and prepare Form 1099-NEC when required. Reportable payments are totaled across agreements for the calendar year. A missing or incorrect taxpayer ID may require backup withholding.</p>
-<label>Are you a U.S. person for federal tax purposes?<select id="taxStatus"><option value="">Select</option><option value="us">Yes</option><option value="review">No, or I’m unsure</option></select></label>
-<div id="foreign" hidden><p>Finance will review which tax documents are appropriate for your engagement.</p><button id="refer">Request tax review</button></div>
-<form id="deposit" hidden><h2>Signed W-9</h2><p>Complete the IRS form, including your tax return name, entity classification, mailing address, TIN, applicable exemptions, and certification. Sign and date the form. Upload the completed PDF here.</p><a href="https://www.irs.gov/pub/irs-pdf/fw9.pdf" target="_blank" rel="noopener noreferrer">Download IRS Form W-9</a>
-<label>Completed W-9 PDF (up to 1.25 MiB)<input name="pdf" type="file" accept="application/pdf,.pdf" required></label><label><input name="w9" type="checkbox" required> I have reviewed and attached my signed W-9.</label>
-<h2>Direct deposit instructions</h2><label>Account holder name<input name="holder" maxlength="150" required></label><label>Account type<select name="type"><option>Checking</option><option>Savings</option></select></label><label>ABA routing number<input name="routing" inputmode="numeric" pattern="[0-9]{9}" maxlength="9" autocomplete="off" required></label><label>Account number<input name="account" type="password" inputmode="numeric" pattern="[0-9]{4,17}" maxlength="17" autocomplete="off" required></label><label>Confirm account number<input name="confirmAccount" type="password" inputmode="numeric" maxlength="17" autocomplete="off" required></label><label><input name="consent" type="checkbox" required> <span id="authorization"></span></label><label>Type your full name to authorize direct deposit<input name="signature" maxlength="150" required></label><button>Submit for finance review</button></form></section></main><script src="/contractor-payment.js"></script></html>
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex,nofollow">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<title>KV Live | Contractor payment setup</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;color:#1c1d1e;background:#f4f3f1;font:16px/1.5 system-ui,sans-serif}
+header{background:#161616;color:white;padding:16px 5vw;font-weight:700}
+main{max-width:670px;margin:36px auto;padding:0 18px}
+section{background:white;border:1px solid #ddd;padding:clamp(16px,4vw,24px);border-radius:12px;margin:18px 0}
+h1{line-height:1.1;letter-spacing:-.04em;font-size:clamp(29px,6vw,38px)}
+h2,h3{line-height:1.25}
+label{display:block;margin:14px 0}
+input:not([type=checkbox]),select{display:block;margin-top:5px;width:100%;min-width:0;padding:10px;font:inherit;border:1px solid #888;border-radius:5px;background:#fff;color:#1c1d1e}
+input[type=file]{overflow:hidden}
+button{background:#95232b;color:white;font:inherit;font-weight:650;padding:10px 16px;border:0;border-radius:6px;cursor:pointer;min-height:44px}
+button:disabled{opacity:.55}
+button.secondary{background:#eee;color:#222}
+a{color:#812029}
+button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible{outline:3px solid #176699;outline-offset:2px}
+#notice,#sendStatus,#submitStatus,#w9Status{font-weight:600;margin:12px 0}
+[hidden]{display:none!important}
+.muted{color:#555}.step{color:#812029;font-weight:750;font-size:.86rem;text-transform:uppercase;letter-spacing:.06em}
+.notice{border-left:4px solid #95232b;padding:8px 14px;background:#faf4f4}
+.check{display:flex;gap:9px;align-items:flex-start}
+.check input{margin-top:.42em}
+.struck{text-decoration:line-through}
+li+li{margin-top:.4em}
+.summary{background:#f8f7f6;padding:12px 15px;border-radius:6px}
+fieldset{padding:0;margin:20px 0;border:0;min-inline-size:0}
+fieldset+fieldset{border-top:1px solid #ddd;padding-top:15px}
+dl.reference{display:grid;grid-template-columns:max-content 1fr;gap:4px 1em}
+dl.reference dt{font-weight:650}
+dl.reference dd{margin:0;overflow-wrap:anywhere}
+@media(max-width:450px){main{margin-top:22px}dl.reference{grid-template-columns:1fr}dl.reference dd{margin-bottom:7px}}
+</style>
+</head>
+<body>
+<header>KV LIVE &nbsp; / &nbsp; Kingdom Vibe, Inc.</header>
+<main>
+<h1 id="pageTitle">Contractor payment setup</h1>
+<p id="notice" role="status" aria-live="polite" hidden></p>
+<section id="login" aria-labelledby="loginTitle">
+<p id="loginStep" class="step">Step 1 of 3</p>
+<h2 id="loginTitle" tabindex="-1">Verify your email</h2>
+<p id="loginHelp">Use your private payment setup link. We’ll send an eight-digit code to the email associated with your agreement or vendor record. The code expires in ten minutes.</p>
+<button id="send" type="button">Send verification code</button>
+<p id="sendStatus" role="status" aria-live="polite" hidden></p>
+<form id="verify" hidden>
+<label>Email verification code<input name="code" inputmode="numeric" autocomplete="one-time-code" required pattern="[0-9]{8}" maxlength="8"></label>
+<button type="submit">Continue</button>
+</form>
+</section>
+
+<section id="setup" aria-labelledby="setupTitle" hidden>
+<h2 id="setupTitle" tabindex="-1">Tax documents and payment details</h2>
+<p id="person" class="summary"></p>
+<p id="sessionTime" class="muted" hidden></p>
+
+<p class="step">Step 2 of 3</p>
+<h3>Choose your tax document path</h3>
+<label>Are you a U.S. person for federal tax purposes?
+<select id="taxStatus" aria-controls="foreign taxMethod electronicW9 deposit">
+<option value="">Choose your tax status</option>
+<option value="us">Yes. I need to provide a Form W-9.</option>
+<option value="review">No, or I’m unsure. I need finance review.</option>
+</select>
+</label>
+<div id="foreign" hidden>
+<p>Finance will review which tax documents you need. Don’t upload a W-9 or enter bank details on this path.</p>
+<button id="refer" type="button">Request tax review</button>
+</div>
+
+<div id="taxMethod" hidden>
+<label>How would you like to provide your Form W-9?
+<select id="w9Method" aria-controls="electronicW9 deposit">
+<option value="electronic">Complete and e-sign Form W-9</option>
+<option value="upload">Upload a signed W-9 PDF</option>
+</select></label>
+</div>
+<p id="signedW9" class="summary" role="status" hidden></p>
+
+<form id="electronicW9" autocomplete="off" hidden>
+<fieldset id="electronicFields" disabled>
+<h3 id="w9Title">Complete and e-sign Form W-9</h3>
+<p>Form W-9 (Rev. March 2024) for Kingdom Vibe, Inc. Use the <a href="https://www.irs.gov/pub/irs-pdf/fw9.pdf" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">official IRS instructions</a> if you need help choosing the correct entries.</p>
+<label>1. Name of entity or individual<input name="name" maxlength="100" required></label>
+<p class="muted">Sole proprietors and disregarded entities: enter the owner’s name on line 1 and the business name on line 2.</p>
+<label>2. Business or disregarded entity name, if different<input name="businessName" maxlength="100"></label>
+<label>3a. Federal tax classification of the name on line 1
+<select name="classification" required>
+<option value="">Choose the federal tax classification</option>
+<option value="individual">Individual or sole proprietor</option><option value="c_corp">C corporation</option><option value="s_corp">S corporation</option><option value="partnership">Partnership</option><option value="trust_estate">Trust or estate</option><option value="llc">LLC (not a disregarded entity)</option><option value="other">Other (see IRS instructions)</option>
+</select></label>
+<label id="llcRow" hidden>LLC tax classification<select name="llcClass" disabled><option value="">Choose the LLC classification</option><option value="C">C corporation</option><option value="S">S corporation</option><option value="P">Partnership</option></select></label>
+<label id="otherRow" hidden>Other tax classification<input name="otherClass" maxlength="50" disabled></label>
+<label class="check" id="foreignOwnersRow" hidden><input name="foreignOwners" type="checkbox" disabled><span>3b. I am providing this form to a partnership, trust, or estate in which I have an ownership interest, and I have foreign partners, owners, or beneficiaries.</span></label>
+<div id="exemptions">
+<p class="muted">4. Exemptions apply only to certain entities, not individuals. Use the IRS instructions to determine whether a code applies.</p>
+<label>Exempt payee code, if any<input name="exemptPayeeCode" inputmode="numeric" maxlength="2" pattern="[1-9]|1[0-3]"></label>
+<label>FATCA exemption code, if any (accounts maintained outside the U.S.)<input name="fatcaCode" maxlength="1" pattern="[A-Ma-m]"></label>
+</div>
+<label>5. Mailing address, including apartment or suite<input name="address" maxlength="100" required></label>
+<label>6. City<input name="city" maxlength="65" required></label>
+<label>State or territory<input name="state" maxlength="2" pattern="[A-Za-z]{2}" required></label>
+<label>ZIP code<input name="postalCode" inputmode="numeric" maxlength="10" pattern="[0-9]{5}(-[0-9]{4})?" required></label>
+<label>7. Requester account numbers, if applicable<input name="accountNumbers" maxlength="70" placeholder="Do not enter bank account details"></label>
+<h3>Part I. Taxpayer identification number (TIN)</h3>
+<p class="muted">Use the TIN for the name on line 1. If these options don’t fit your situation, use the signed PDF option or contact Finance for help. Do not email your TIN.</p>
+<label>Type of taxpayer ID<select name="tinType" required><option value="">Choose the taxpayer ID type</option><option value="SSN">Social Security number (SSN)</option><option value="EIN">Employer identification number (EIN)</option></select></label>
+<label>Taxpayer ID (9 digits, no dashes)<input name="tin" type="password" inputmode="numeric" maxlength="9" pattern="[0-9]{9}" autocomplete="off" required></label>
+<h3>Part II. Certification</h3>
+<label class="check"><input name="backupWithholding" type="checkbox"><span>The IRS has notified me that I am currently subject to backup withholding because I failed to report all interest and dividends on my tax return. Checking this box crosses out item 2.</span></label>
+<p>Under penalties of perjury, I certify that:</p>
+<ol>
+<li>The number shown on this form is my correct taxpayer identification number (or I am waiting for a number to be issued to me); and</li>
+<li><span id="certification2">I am not subject to backup withholding because (a) I am exempt from backup withholding, or (b) I have not been notified by the Internal Revenue Service (IRS) that I am subject to backup withholding as a result of a failure to report all interest or dividends, or (c) the IRS has notified me that I am no longer subject to backup withholding; and</span> <strong id="crossedOut" hidden>Item 2 crossed out.</strong></li>
+<li>I am a U.S. citizen or other U.S. person (defined below); and</li>
+<li>The FATCA code(s) entered on this form (if any) indicating that I am exempt from FATCA reporting is correct.</li>
+</ol>
+<p class="muted">For this form, a U.S. person includes a U.S. citizen or resident alien, certain entities organized in the United States, a domestic estate, or a domestic trust. See the official IRS instructions for the full definition and Part II instructions.</p>
+<label class="check"><input name="certify" type="checkbox" required><span>I have reviewed my Form W-9 information and agree to the applicable certification statements above under penalties of perjury.</span></label>
+<p class="notice">Electronic signature applies only to this Form W-9 and not to direct deposit. By typing your full legal name and selecting “Sign and submit Form W-9,” you consent to submit and sign this tax record electronically. You may choose the signed PDF option instead. Contact Finance to request a copy without sending tax details by email.</p>
+<label class="check"><input name="electronicConsent" type="checkbox" required><span>I consent to sign and submit this Form W-9 electronically.</span></label>
+<label>Type your full legal name to sign Form W-9<input name="signature" maxlength="100" required></label>
+<button type="submit">Sign and submit Form W-9</button>
+</fieldset>
+</form>
+<p id="w9Status" role="status" aria-live="polite" hidden></p>
+
+<form id="deposit" autocomplete="off" hidden>
+<fieldset id="taxFields" disabled>
+<h3>Upload your signed Form W-9</h3>
+<p>If you already have a completed and signed W-9 PDF, upload it below. Otherwise, <a href="https://www.irs.gov/pub/irs-pdf/fw9.pdf" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">open the official IRS Form W-9</a>, complete the applicable fields using the IRS instructions, and save the signed form as a PDF.</p>
+<p id="pdfHelp" class="muted">PDF only, up to 4 MiB. If your form is a photo or too large, save a clear, compressed PDF before uploading. Don’t email your W-9 or taxpayer ID.</p>
+<label>Completed and signed Form W-9<input name="pdf" type="file" accept="application/pdf,.pdf" required aria-describedby="pdfHelp"></label>
+<label class="check"><input name="w9" type="checkbox" required> <span>I have reviewed and attached my completed, signed Form W-9.</span></label>
+</fieldset>
+
+<fieldset id="bankFields" disabled>
+<p class="step">Step 3 of 3</p>
+<h3 id="depositTitle" tabindex="-1">Authorize direct deposit</h3>
+<label>Account holder name<input name="holder" maxlength="150" required></label>
+<label>Account type<select name="type" required><option value="">Choose the account type</option><option value="Checking">Checking</option><option value="Savings">Savings</option></select></label>
+<label>ABA routing number<input name="routing" inputmode="numeric" pattern="[0-9]{9}" maxlength="9" autocomplete="off" required></label>
+<label>Account number<input name="account" type="password" inputmode="numeric" pattern="[0-9]{4,17}" maxlength="17" autocomplete="off" required></label>
+<label>Confirm account number<input name="confirmAccount" type="password" inputmode="numeric" pattern="[0-9]{4,17}" maxlength="17" autocomplete="off" required></label>
+<label class="check"><input name="consent" type="checkbox" required> <span id="authorization"></span></label>
+<label>Type your full name to authorize direct deposit<input name="signature" maxlength="150" required></label>
+<button type="submit">Submit for finance review</button>
+</fieldset>
+</form>
+<p id="submitStatus" role="status" aria-live="polite" hidden></p>
+<button id="verifyAgain" class="secondary" type="button" hidden>Verify email again</button>
+</section>
+
+<section id="receipt" aria-labelledby="receiptTitle" hidden>
+<h2 id="receiptTitle" tabindex="-1">Payment setup received</h2>
+<p class="summary"><strong>Status:</strong> <span id="receiptStatus">Pending finance review</span></p>
+<p id="receiptMessage"></p>
+<dl id="receiptDetails" class="reference" hidden>
+<dt id="receiptRefLabel" hidden>Receipt reference</dt><dd id="receiptRef" hidden></dd>
+<dt id="receiptDateLabel" hidden>Received</dt><dd id="receiptDate" hidden></dd>
+</dl>
+<p id="receiptEmail"></p>
+<p>For help, contact your Production or Finance contact. Don’t send tax or bank details by email.</p>
+</section>
+</main>
+<script src="/contractor-payment.js" defer></script>
+</body>
+</html>
