@@ -16,7 +16,7 @@ For a promoter-paid fee, omit the buyer-paid fee language and do not deduct a pr
 
 ## Outside promoter agreement
 
-You sell tickets for your event through your connected Stripe account. You authorize KV Tix to collect the platform fee in the accepted event fee schedule on each successful ticket sale. The schedule specifies the amount or calculation and who pays each fee. The KV Tix fee is nonrefundable except as required by law.
+You sell tickets for your event through your connected Stripe account. You authorize KV Tix to collect the platform fee in the accepted event fee schedule on each successful ticket sale. The standard outside-promoter rate is 2% of the paid ticket subtotal (before order-level promo-code discounts), plus $1.00 per paid ticket. The promoter pays this fee from sale proceeds. Stripe payment processing is a separate promoter expense. The accepted event schedule identifies any agreed variation. The KV Tix fee is nonrefundable except as required by law.
 
 You are responsible for fulfilling the event, communicating cancellations and schedule changes, handling buyer refund requests, and funding required refunds. You are responsible to KV Tix for chargebacks on your sales and applicable dispute fees. You agree to supply supporting records by the processor's deadline and reimburse KV Tix for amounts it actually incurs on your behalf, subject to applicable law and the processor agreement. A dispute is decided through the payment network's process.
 
