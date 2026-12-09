@@ -1,3 +1,4 @@
+import { promoterOnboarding } from './lib/promoter-onboarding.js';
 import {registerRackPayments} from './lib/rack-payments.js';
 import {registerCafe} from './lib/cafe.js';
 import {givingLedger} from './lib/giving.js';
@@ -887,7 +888,20 @@ app.post('/api/orders/:id/refund', auth, async (req,res)=>{ const snapshot=readS
 
 app.post('/api/organizations/:id/approve', auth, owner, (req,res)=>{ const d=readStore(); const org=d.organizations.find(o=>o.id===req.params.id); if(!org)return res.status(404).json({error:'Organization not found.'});org.status='approved';writeStore(d);res.json({organization:org}); });
 
-app.post('/api/organizations/:id/connect', auth, async (req,res)=>{ const d=readStore(); const org=d.organizations.find(o=>o.id===req.params.id); if(!org||!(req.user.role==='owner'||req.user.organizationId===org.id))return res.status(403).json({error:'No access.'}); if(!stripe)return res.status(503).json({error:'Stripe is not configured.'}); if(!org.stripeAccountId){ const account=await stripe.accounts.create({type:'express',country:'US',email:org.profile?.businessEmail||undefined,metadata:{organization_id:org.id},capabilities:{card_payments:{requested:true},transfers:{requested:true}}},{idempotencyKey:'kv-tix-connect-'+org.id});const latest=readStore(),current=latest.organizations.find(o=>o.id===org.id);if(!current)return res.status(409).json({error:'Organization no longer exists.'});current.stripeAccountId ||= account.id;org.stripeAccountId=current.stripeAccountId;writeStore(latest); } const link=await stripe.accountLinks.create({account:org.stripeAccountId,refresh_url:`${baseUrl}/dashboard.html?connect=refresh`,return_url:`${baseUrl}/dashboard.html?connect=complete`,type:'account_onboarding'});res.json({url:link.url}); });
+app.post('/api/organizations/:id/connect', auth, async (req, res) => {
+  const org = readStore().organizations.find(item => item.id === req.params.id);
+  const user = req.user;
+  if (!org || !(user.role === 'owner' || (user.role === 'organizer' && user.organizationId === org.id))) {
+    return res.status(403).json({error: 'No access.'});
+  }
+  if (!stripe) return res.status(503).json({error: 'Stripe is not configured.'});
+  try {
+    const result = await promoterOnboarding({stripe, org, baseUrl, readStore, writeStore, statusOnly: req.body?.statusOnly === true});
+    res.set('Cache-Control', 'no-store').json(result);
+  } catch {
+    res.status(502).json({error: 'Stripe onboarding is unavailable. Please try again.'});
+  }
+});
 
 
 // ---------------- KVN LIVE TICKETS v3 PRODUCTION FEATURES ----------------
