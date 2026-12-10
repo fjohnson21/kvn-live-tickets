@@ -92,7 +92,58 @@ function renderDiscounts(){$('discountTable').innerHTML=table(data.discounts.map
 function renderStaff(){$('staffTable').innerHTML=table((data.staff||[]).map(u=>`<tr><td><strong>${esc(u.name)}</strong><div class="muted">${esc(u.email)}</div></td><td>${(u.permissions||[]).map(x=>`<span class="badge">${esc(x)}</span>`).join(' ')}</td><td><button class="btn small danger" onclick="removeStaff('${u.id}')">Remove</button></td></tr>`),['Staff','Permissions','Action'])}
 function renderOrgs(){if(data.user.role!=='owner')return;$('orgTable').innerHTML=table(data.organizations.map(o=>`<tr><td><strong>${esc(o.name)}</strong><div class="muted">/${esc(o.slug)}</div></td><td><span class="status ${o.status}">${o.status}</span></td><td>${esc(o.feePlanId||'standard')}</td><td>${esc(o.payoutSchedule||'weekly')}</td><td>${o.status==='pending'?`<button class="btn small primary" onclick="approveOrg('${o.id}')">Approve</button>`:''}</td></tr>`),['Organization','Status','Fee Plan','Payouts','Action'])}
 function renderPayouts(){const org=data.organizations[0];$('payoutControls').innerHTML=org?`<div class="card form-row"><label>Payout schedule<select id="payoutSchedule"><option>daily</option><option>weekly</option><option>monthly</option><option>manual</option></select></label><button class="btn" onclick="savePayoutSchedule('${org.id}')">Save Schedule</button>${data.user.role==='owner'?`<label>Fee plan<select id="feePlan">${(data.settings.feePlans||[]).map(p=>`<option value="${p.id}">${p.name} — ${p.percent}%</option>`).join('')}</select></label><button class="btn" onclick="saveFeePlan('${org.id}')">Apply Fee Plan</button>`:''}</div>`:'';$('payoutTable').innerHTML=table((data.payouts||[]).map(p=>`<tr><td>${p.id}</td><td>${money(p.amount)}</td><td>${p.status}</td><td>${new Date(p.scheduledFor).toLocaleString()}</td></tr>`),['Payout','Amount','Status','Scheduled'])}
-function renderOnboarding(){const org=data.organizations[0];const steps=org?.onboarding||{};$('onboardingWizard').innerHTML=`<div class="onboarding-grid">${[['profile','Organization Profile'],['branding','Branding & Logo'],['payouts','Stripe Payouts'],['firstEvent','Publish First Event']].map(([k,t])=>`<button class="onboard-step ${steps[k]?'done':''}" onclick="toggleOnboarding('${org?.id}','${k}',${!steps[k]})"><strong>${steps[k]?'✓':'○'} ${t}</strong><span>${steps[k]?'Complete':'Needs attention'}</span></button>`).join('')}</div>`}
+function renderOnboarding(){
+  const query=new URLSearchParams(location.search);
+  const org=query.has('organization') ? data.organizations.find(item=>item.id===query.get('organization')) : data.organizations[0];
+  const host=$('onboardingWizard');
+  if(!org){host.textContent='Organization unavailable.';return}
+  const steps=org.onboarding||{};
+  host.replaceChildren();
+  if(data.user.role==='owner' && data.organizations.length>1){
+    const label=document.createElement('label');
+    label.textContent='Organization ';
+    const select=document.createElement('select');
+    for(const item of data.organizations)select.add(new Option(item.name,item.id,false,item.id===org.id));
+    select.onchange=()=>{
+      const url=new URL(location.href);
+      url.searchParams.set('organization',select.value);
+      url.searchParams.delete('connect');
+      history.replaceState(null,'',url);
+      renderOnboarding();
+    };
+    label.append(select);
+    host.append(label);
+  }
+  const grid=document.createElement('div');
+  grid.className='onboarding-grid';
+  host.append(grid);
+  for(const [key,title] of [['profile','Organization Profile'],['branding','Branding & Logo'],['payouts','Stripe Payouts'],['firstEvent','Publish First Event']]){
+    const button=document.createElement('button');
+    button.className='onboard-step';
+    grid.append(button);
+    if(key!=='payouts'){
+      button.classList.toggle('done',Boolean(steps[key]));
+      button.textContent=title+' · '+(steps[key]?'Complete':'Needs attention');
+      button.onclick=()=>toggleOnboarding(org.id,key,!steps[key]);
+      continue;
+    }
+    button.textContent='Stripe Payouts · Check or continue setup';
+    if(!['owner','organizer'].includes(data.user.role)){button.disabled=true;continue}
+    async function connect(statusOnly){
+      button.disabled=true;
+      try{
+        const result=await api('/api/organizations/'+encodeURIComponent(org.id)+'/connect',{method:'POST',body:JSON.stringify({statusOnly})});
+        if(!button.isConnected)return;
+        if(result.url){location.assign(result.url);return}
+        button.classList.toggle('done',result.ready);
+        button.textContent=result.ready?'Stripe Payouts · Verified':'Stripe Payouts · Continue setup';
+      }catch(error){button.textContent=error.message+' Retry'}
+      finally{button.disabled=false}
+    }
+    button.onclick=()=>connect(false);
+    if(query.has('connect')){showPanel('onboarding');connect(true)}
+  }
+}
 function renderAnalytics(){if(!analytics)return;$('aCarts').textContent=analytics.abandoned.length;const denom=analytics.conversion.orders+analytics.conversion.carts;$('aConv').textContent=denom?Math.round(analytics.conversion.orders/denom*100)+'%':'—';const max=Math.max(1,...analytics.salesByDay.map(x=>x.total));$('salesChart').innerHTML=analytics.salesByDay.length?analytics.salesByDay.map(x=>`<div class="bar-col" title="${x.date}: ${money(x.total)}"><div class="bar" style="height:${Math.max(6,x.total/max*150)}px"></div><small>${x.date.slice(5)}</small></div>`).join(''):'<p class="muted">Sales will appear here after paid orders.</p>';$('abandonedTable').innerHTML=table(analytics.abandoned.map(c=>`<tr><td>${esc(c.email||'Anonymous')}</td><td>${money(c.amount)}</td><td>${(c.items||[]).length}</td><td>${new Date(c.updatedAt).toLocaleString()}</td><td>${esc(c.recoveryEmail?.status||'Not sent')}${c.recoveryEmail?.attemptedAt?'<br>'+new Date(c.recoveryEmail.attemptedAt).toLocaleString():''}${c.recoveryEmail?.error?'<br>'+esc(c.recoveryEmail.error):''}</td><td>${data?.user.role==='owner'&&c.email&&!c.recoveryEmail?`<button class="btn small" data-recovery-cart="${esc(c.id)}">Send Recovery Email</button>`:''}</td></tr>`),['Lead','Cart Value','Items','Last Activity','Recovery Email','Action']);$('abandonedTable').querySelectorAll('[data-recovery-cart]').forEach(button=>button.onclick=()=>window.KVNMarketing?.recovery(button.dataset.recoveryCart))}
 function renderAudit(){$('auditTable').innerHTML=table(audit.map(l=>`<tr><td>${new Date(l.createdAt).toLocaleString()}</td><td>${esc(l.userName)}</td><td>${esc(l.action)}</td><td>${esc(l.entityType)} • ${esc(l.entityId)}</td></tr>`),['Time','User','Action','Target'])}
 function renderSuper(){if(!superData)return;const m=superData.metrics;$('superMetrics').innerHTML=`<div class="metric"><span>Platform GMV</span><strong>${money(m.grossVolume)}</strong></div><div class="metric"><span>Paid orders</span><strong>${m.paidOrders}</strong></div><div class="metric"><span>Organizers</span><strong>${m.organizers}</strong></div><div class="metric"><span>Open carts</span><strong>${m.openCarts}</strong></div>`}

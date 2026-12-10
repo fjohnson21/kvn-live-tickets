@@ -1,3 +1,4 @@
+import { promoterOnboarding } from './lib/promoter-onboarding.js';
 import {registerRackPayments} from './lib/rack-payments.js';
 import {registerCafe} from './lib/cafe.js';
 import {givingLedger} from './lib/giving.js';
@@ -518,7 +519,7 @@ app.post('/api/shop/orders/:id/refund',auth,owner,async(req,res)=>{const snapsho
 registerAccountsOverview(app,{auth,owner,readStore,writeStore,memberAuth,baseUrl,id});
 registerEventManagement(app,{auth,owner,readStore,writeStore,canManage,can,baseUrl,id});
 
-app.post('/api/events', auth, (req,res)=>{ const d=readStore(); const title=String(req.body.title||'Untitled Event').trim(); const orgId=req.user.role==='owner'?(req.body.organizationId||req.user.organizationId):req.user.organizationId; const event={id:id('evt'),organizationId:orgId,slug:`${slugify(title)}-${Math.random().toString(36).slice(2,6)}`,title,subtitle:req.body.subtitle||'',description:req.body.description||'',date:req.body.date||'',venue:req.body.venue||'',location:req.body.location||'',status:req.user.role==='owner'?'draft':'pending',featured:false,feeSettings:{strategy:'buyer',kvnPercent:2.95,kvnFixedPerTicket:195,merchantPercent:2.9,merchantFixed:30,merchantGrossUp:true,refundKvnFees:false,refundMerchantFees:false},theme:{accent:'#e2252b',surface:'#111111',logoText:title.toUpperCase().slice(0,20)},products:[],layout:[{id:id('b'),type:'hero',title,body:req.body.subtitle||'Event experience'},{id:id('b'),type:'tickets',title:'Tickets',body:'Choose your experience.'}],createdAt:new Date().toISOString(),updatedAt:new Date().toISOString()}; d.events.push(event); writeStore(d); res.status(201).json({event}); });
+app.post('/api/events', auth, (req,res)=>{ const d=readStore(); const title=String(req.body.title||'Untitled Event').trim(); const orgId=req.user.role==='owner'?(req.body.organizationId||req.user.organizationId):req.user.organizationId; const event={id:id('evt'),organizationId:orgId,slug:`${slugify(title)}-${Math.random().toString(36).slice(2,6)}`,title,subtitle:req.body.subtitle||'',description:req.body.description||'',date:req.body.date||'',venue:req.body.venue||'',location:req.body.location||'',status:req.user.role==='owner'?'draft':'pending',featured:false,feeSettings:{...(orgId==='org_kvn'?{strategy:'buyer',kvnPercent:2.95,kvnFixedPerTicket:195}:{strategy:'organizer',kvnPercent:2,kvnFixedPerTicket:100}),merchantPercent:2.9,merchantFixed:30,merchantGrossUp:true,refundKvnFees:false,refundMerchantFees:false},theme:{accent:'#e2252b',surface:'#111111',logoText:title.toUpperCase().slice(0,20)},products:[],layout:[{id:id('b'),type:'hero',title,body:req.body.subtitle||'Event experience'},{id:id('b'),type:'tickets',title:'Tickets',body:'Choose your experience.'}],createdAt:new Date().toISOString(),updatedAt:new Date().toISOString()}; d.events.push(event); writeStore(d); res.status(201).json({event}); });
 
 app.put('/api/events/:id', auth, (req,res)=>{ const d=readStore(); const e=d.events.find(x=>x.id===req.params.id); if(!e) return res.status(404).json({error:'Event not found.'}); if(!canManage(req.user,e)) return res.status(403).json({error:'No access.'}); const allowed=['title','subtitle','description','date','venue','location','theme','products','layout','feeSettings','media']; for(const k of allowed) if(req.body[k]!==undefined) e[k]=req.body[k]; e.managedOverrides=[...new Set([...(e.managedOverrides||[]),...allowed.filter(k=>req.body[k]!==undefined)])]; e.updatedAt=new Date().toISOString(); if(req.user.role!=='owner' && req.body.submitForReview) e.status='pending'; writeStore(d); res.json({event:e}); });
 
@@ -887,7 +888,20 @@ app.post('/api/orders/:id/refund', auth, async (req,res)=>{ const snapshot=readS
 
 app.post('/api/organizations/:id/approve', auth, owner, (req,res)=>{ const d=readStore(); const org=d.organizations.find(o=>o.id===req.params.id); if(!org)return res.status(404).json({error:'Organization not found.'});org.status='approved';writeStore(d);res.json({organization:org}); });
 
-app.post('/api/organizations/:id/connect', auth, async (req,res)=>{ const d=readStore(); const org=d.organizations.find(o=>o.id===req.params.id); if(!org||!(req.user.role==='owner'||req.user.organizationId===org.id))return res.status(403).json({error:'No access.'}); if(!stripe)return res.status(503).json({error:'Stripe is not configured.'}); if(!org.stripeAccountId){ const account=await stripe.accounts.create({type:'express',country:'US',email:req.user.email,capabilities:{card_payments:{requested:true},transfers:{requested:true}}});const latest=readStore(),current=latest.organizations.find(o=>o.id===org.id);if(!current)return res.status(409).json({error:'Organization no longer exists.'});current.stripeAccountId ||= account.id;org.stripeAccountId=current.stripeAccountId;writeStore(latest); } const link=await stripe.accountLinks.create({account:org.stripeAccountId,refresh_url:`${baseUrl}/dashboard.html?connect=refresh`,return_url:`${baseUrl}/dashboard.html?connect=complete`,type:'account_onboarding'});res.json({url:link.url}); });
+app.post('/api/organizations/:id/connect', auth, async (req, res) => {
+  const org = readStore().organizations.find(item => item.id === req.params.id);
+  const user = req.user;
+  if (!org || !(user.role === 'owner' || (user.role === 'organizer' && user.organizationId === org.id))) {
+    return res.status(403).json({error: 'No access.'});
+  }
+  if (!stripe) return res.status(503).json({error: 'Stripe is not configured.'});
+  try {
+    const result = await promoterOnboarding({stripe, org, baseUrl, readStore, writeStore, statusOnly: req.body?.statusOnly === true});
+    res.set('Cache-Control', 'no-store').json(result);
+  } catch {
+    res.status(502).json({error: 'Stripe onboarding is unavailable. Please try again.'});
+  }
+});
 
 
 // ---------------- KVN LIVE TICKETS v3 PRODUCTION FEATURES ----------------
