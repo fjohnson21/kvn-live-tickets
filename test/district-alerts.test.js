@@ -46,8 +46,13 @@ test('122 applications use isolated consent, signed requests and a dedicated key
  assert.equal((await post({status:'published'})).sms,'accepted');
  assert.match(mail.at(-1).text,/now live/);
  const token='a'.repeat(36);
- assert.equal((await post({kind:'tix',id:2,status:'changes',feedback:'Update profile',token})).mail,'accepted');
- assert.match(mail.at(-1).text,/#revise=/);assert(!xml.at(-1).includes(token));
+ assert.equal((await post({kind:'tix',id:2,status:'changes',feedback:'Update profile <b>please</b>',token})).mail,'accepted');
+ assert.match(mail.at(-1).text,/#revise=/);
+ assert.equal(mail.at(-1).from,'122 District <122@tickets.kvnlive.com>');
+ assert.match(mail.at(-1).subject,/^122 District/);
+ assert.match(mail.at(-1).html,/BUILT BY US/);
+ assert.match(mail.at(-1).html,/&lt;b&gt;please/);
+ assert.match(mail.at(-1).html,/#revise=/);assert(!xml.at(-1).includes(token));
  assert.equal((await post({kind:'tix',id:2,revision:1,status:'approved'})).sms,'accepted');
  assert.match(mail.at(-1).text,/approved as an event organizer/);
  stop=true;assert.equal((await post({id:3,status:'declined'})).sms,'opted_out');
