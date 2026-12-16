@@ -12,7 +12,7 @@ test('122 applications use isolated consent, signed requests and a dedicated key
  const {publicKey,privateKey}=generateKeyPairSync('ec',{namedCurve:'prime256v1'});
  const env={TXT180_API_KEY:'fake',TXT180_ACCOUNT_ID:'123',TXT180_SHORT_CODE:'2025550123',TXT180_KEYWORD:'OTHER',TXT180_SMS_SENDING_ENABLED:'true',SMS_PROVIDER:'txt180',RESEND_API_KEY:'fake'};
  const mail=[],xml=[],phone='+12025550123';
- let stop=false,withdraw=false,fail=false;
+ let noContacts=true,stop=false,withdraw=false,fail=false;
  const readStore=()=>withdraw?{sms:{consentEvents:[{scopeId:'kvn',phone,purpose:'marketing',action:'withdraw',occurredAt:'2026-01-01'}]}}:{};
  const fetchImpl=async(url,r)=>{
   if(url==='https://api.resend.com/emails'){mail.push(JSON.parse(r.body));return Response.json({id:'synthetic'});}
@@ -20,6 +20,7 @@ test('122 applications use isolated consent, signed requests and a dedicated key
   assert.match(r.body,/<keyword>122<\/keyword>/);
   xml.push(r.body);
   const cmd=r.body.match(/<command>(\w+)/)[1];
+  if(noContacts&&cmd==='contact_list')return new Response('<sms><error><code>1000</code></error></sms>');
   if(fail&&cmd==='send_message')throw Error('timeout');
   const response={contact_list:'<contacts></contacts>',contact_add:'<contact_id>5</contact_id>',send_message:'<ok>1</ok>',contact_optout_list:stop?'<total_results>1</total_results><optouts><contact><number>'+phone+'</number><record_id>7</record_id></contact></optouts>':'<total_results>0</total_results>'};
   return new Response('<sms>'+response[cmd]+'</sms>');
@@ -39,7 +40,7 @@ test('122 applications use isolated consent, signed requests and a dedicated key
  assert.equal(xml.length+mail.length,0);
  assert.equal((await post({action:'district-alert-health'})).sms,'connected');
  assert.deepEqual(await post(),{mail:'accepted',sms:'accepted'});
- await post();assert.equal(mail.length,1);assert.equal(xml.filter(x=>x.includes('send_message')).length,1);
+ noContacts=false;await post();assert.equal(mail.length,1);assert.equal(xml.filter(x=>x.includes('send_message')).length,1);
  assert.equal(env.TXT180_KEYWORD,'OTHER');
  assert.match(xml.at(-1),/Reply STOP/);
  assert.equal((await post({status:'published'})).sms,'accepted');
