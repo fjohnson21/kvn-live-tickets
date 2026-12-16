@@ -1,3 +1,4 @@
+import {registerDistrict} from './lib/district-checkout.js';
 import {registerRackPayments} from './lib/rack-payments.js';
 import {registerCafe} from './lib/cafe.js';
 import {givingLedger} from './lib/giving.js';
@@ -145,11 +146,13 @@ registerEngagementWebhook(app,{store:marketingEngagement});
 // Stripe webhook must receive the raw request body before JSON parsing.
 const luxrideNotifications=createLuxrideNotifications({readStore,writeStore,txtClient:smsTxt180Client,twilioClient:smsTwilioClient});
 registerLuxrideBridge(app,{express,stripe,notifications:luxrideNotifications});
+const districtWebhook=registerDistrict(app,{express,stripe,dataDir:runtimeDataDir});
 app.post('/api/webhook', express.raw({type:'application/json'}), async (req,res)=>{
   try {
     if (!stripe || !process.env.STRIPE_WEBHOOK_SECRET) return res.status(503).send('Webhook not configured');
     const sig=req.headers['stripe-signature'];
     const event=stripe.webhooks.constructEvent(req.body,sig,process.env.STRIPE_WEBHOOK_SECRET);
+    if(districtWebhook(event))return res.json({received:true});
     if(await reservedUpgrades.stripeWebhook(event))return res.json({received:true});
     if(await forwardLuxrideEvent(event))return res.json({received:true});
     if(event.type==='checkout.session.completed' && event.data.object.payment_status==='paid'){
