@@ -17,7 +17,7 @@ test('122 applications use isolated consent, signed requests and a dedicated key
  const fetchImpl=async(url,r)=>{
   if(url==='https://api.resend.com/emails'){mail.push(JSON.parse(r.body));return Response.json({id:'synthetic'});}
   assert.equal(url,'https://secure.txtpkg.com/api.php');
-  assert.match(r.body,/<keyword>122<\/keyword>/);
+  assert.match(r.body,/<keyword>122District<\/keyword>/);
   xml.push(r.body);
   const cmd=r.body.match(/<command>(\w+)/)[1];
   if(noContacts&&cmd==='contact_list')return new Response('<sms><error><code>1000</code></error></sms>');
@@ -29,7 +29,7 @@ test('122 applications use isolated consent, signed requests and a dedicated key
  const server=app.listen(0,'127.0.0.1');await new Promise(r=>server.once('listening',r));
  t.after(()=>{server.close();rmSync(dir,{recursive:true,force:true});});
  const post=async(extra={},valid=true)=>{
-  const body=JSON.stringify({action:'district-alert',keyword:'122',id:1,revision:0,kind:'directory',status:'pending',consentAt:1,mail:true,sms:true,email:'applicant@example.org',phone,...extra});
+  const body=JSON.stringify({action:'district-alert',keyword:'122District',id:1,revision:0,kind:'directory',status:'pending',consentAt:1,mail:true,sms:true,email:'applicant@example.org',phone,...extra});
   const stamp=String(Date.now());
   const sig=sign('sha256',Buffer.from(stamp+'.'+body),{key:privateKey,dsaEncoding:'ieee-p1363'}).toString('base64');
   const r=await fetch('http://127.0.0.1:'+server.address().port+'/api/district122/alerts',{method:'POST',headers:{'content-type':'application/json','x-time':stamp,'x-signature':valid?sig:'invalid'},body});
@@ -37,7 +37,7 @@ test('122 applications use isolated consent, signed requests and a dedicated key
  };
  assert.equal(await post({},false),403);assert.equal(await post({keyword:'OTHER'}),400);
  assert.deepEqual(await post({sms:false,mail:false}),{mail:'off',sms:'off'});
- assert.equal(xml.length+mail.length,0);
+ assert.equal((await post({keyword:'122',mail:false})).sms,'blocked');assert.equal(xml.length+mail.length,0);
  assert.equal((await post({action:'district-alert-health'})).sms,'connected');
  assert.deepEqual(await post(),{mail:'accepted',sms:'accepted'});
  noContacts=false;await post();assert.equal(mail.length,1);assert.equal(xml.filter(x=>x.includes('send_message')).length,1);
