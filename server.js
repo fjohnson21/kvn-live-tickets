@@ -1,4 +1,5 @@
-import {registerDistrict} from './lib/district-checkout.js';
+import {registerDistrict,authentic as verifyDistrict} from './lib/district-checkout.js';
+import {registerDistrictAlerts} from './lib/district-alerts.js';
 import {registerRackPayments} from './lib/rack-payments.js';
 import {registerCafe} from './lib/cafe.js';
 import {givingLedger} from './lib/giving.js';
@@ -147,6 +148,7 @@ registerEngagementWebhook(app,{store:marketingEngagement});
 const luxrideNotifications=createLuxrideNotifications({readStore,writeStore,txtClient:smsTxt180Client,twilioClient:smsTwilioClient});
 registerLuxrideBridge(app,{express,stripe,notifications:luxrideNotifications});
 const districtWebhook=registerDistrict(app,{express,stripe,dataDir:runtimeDataDir});
+registerDistrictAlerts(app,{express,verify:verifyDistrict,dataDir:runtimeDataDir,readStore});
 app.post('/api/webhook', express.raw({type:'application/json'}), async (req,res)=>{
   try {
     if (!stripe || !process.env.STRIPE_WEBHOOK_SECRET) return res.status(503).send('Webhook not configured');
