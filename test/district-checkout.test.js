@@ -4,7 +4,8 @@ import {sign,generateKeyPairSync,randomUUID} from 'node:crypto';
 import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import express from 'express';
-import {quote,registerDistrict,sessionParams} from '../lib/district-checkout.js';
+import {buildShopCheckoutSession} from '../lib/shop-checkout.js';
+import {createDistrictSession,quote,registerDistrict,sessionParams} from '../lib/district-checkout.js';
 
 test('District prices are server-owned, with one shipping charge and a discount per pair',()=>{
  for(const [cart,amount] of [[{L:1},5800],[{'hoodie-M':1},8800],[{'hoodie-L':1,S:1},13000],[{'hoodie-S':2,M:2,XL:1},30200]]){
@@ -46,4 +47,39 @@ test('Signed store requests, duplicate protection, payment verification and isol
  assert.equal((await (await request(status)).json()).status,'paid');
  const {orders}=await (await request({action:'orders',email:'frank@kingdomalliancepartners.com'})).json();
  assert.equal(orders.length,1);assert.equal(orders[0].amountTotal,6030);
+});
+
+test('District branding stays on the District session only',async()=>{
+ const order={...quote({'hoodie-L':1,M:1}),id:'district-test'};
+ const kvn=buildShopCheckoutSession(order);
+ const stripe={checkout:{sessions:{create:async (params,options)=>({params,options})}}};
+ const {params,options}=await createDistrictSession(stripe,order);
+ assert.deepEqual(options,{idempotencyKey:order.id,apiVersion:'2026-02-25.clover'});
+ assert.equal(params.branding_settings.display_name,'122 District');
+ assert.deepEqual(params.branding_settings.icon,{type:'url',url:'https://122district.com/logo.png'});
+ assert.equal(params.branding_settings.button_color,'#111111');
+ assert.equal(kvn.branding_settings,undefined);
+ assert.deepEqual(buildShopCheckoutSession(order),kvn);
+});
+
+test('only a rejected branding field permits fallback, using the same order key',async()=>{
+ const order={...quote({M:1}),id:'district-fallback'};
+ const rejection={type:'StripeInvalidRequestError',statusCode:400,param:'branding_settings[icon][url]'};
+ const calls=[];
+ const stripe={checkout:{sessions:{create:async (params,options)=>{
+  calls.push(structuredClone({params,options}));
+  if(calls.length===1)throw rejection;
+  return {id:'cs_ok'};
+ }}}};
+ assert.equal((await createDistrictSession(stripe,order)).id,'cs_ok');
+ assert.equal(calls.length,2);
+ const {branding_settings,...original}=calls[0].params;
+ assert.ok(branding_settings);
+ assert.deepEqual(calls[1],{params:original,options:{idempotencyKey:order.id}});
+ for(const err of [new Error('timeout'),{...rejection,param:'line_items'},{...rejection,statusCode:500}]){
+  let attempts=0;
+  stripe.checkout.sessions.create=async()=>{attempts++;throw err};
+  await assert.rejects(createDistrictSession(stripe,order),e=>e===err);
+  assert.equal(attempts,1);
+ }
 });
