@@ -20,6 +20,7 @@ test('locks shipping, prices the verified cart once using the existing KVN Strip
  assert.equal(result.mode,'hosted');assert.equal(f.store.shopOrders[0].status,'pending');
  assert.equal(f.config.line_items.reduce((sum,item)=>sum+item.quantity*item.price_data.unit_amount,0),7000);
  assert.equal(f.config.shipping_address_collection,undefined);
+ assert.equal(f.config.customer_update,undefined);
  assert.equal(f.config.automatic_tax.enabled,true);
  assert.equal(f.config.payment_intent_data.shipping.address.postal_code,'30303');
  assert.deepEqual(f.config.payment_intent_data.shipping,f.customer.shipping);
