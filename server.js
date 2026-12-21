@@ -308,7 +308,9 @@ app.post('/api/shop/drop001-checkout',async(req,res)=>{
   }catch(error){
     if(Number.isInteger(error?.statusCode)&&[400,409,503].includes(error.statusCode)&&!error.type)return res.status(error.statusCode).json({error:error.message});
     // Do not expose addresses or Stripe diagnostics in the buyer response or logs.
-    console.error('Drop 001 Stripe checkout failed',String(error?.code||error?.type||'checkout'),/^[a-zA-Z0-9_\[\].-]{1,100}$/.test(error?.param||'')?error.param:'',/^req_[A-Za-z0-9]+$/.test(error?.requestId||'')?error.requestId:'');
+    const details=error?.type==='StripeInvalidRequestError'?String(error.message||'').replace(/[\r\n]/g,' '):'';
+    const safeDetails=[req.body?.email,...Object.values(req.body?.shipping||{})].filter(value=>typeof value==='string'&&value.length>2).reduce((line,value)=>line.replaceAll(value,'[redacted]'),details).slice(0,400);
+    console.error('Drop 001 Stripe checkout failed',safeDetails,String(error?.code||error?.type||'checkout'),/^[a-zA-Z0-9_\[\].-]{1,100}$/.test(error?.param||'')?error.param:'',/^req_[A-Za-z0-9]+$/.test(error?.requestId||'')?error.requestId:'');
     return res.status(503).json({error:error?.code==='customer_tax_location_invalid'?'Please check your shipping address and ZIP code.':'Unable to open Stripe checkout. Please try again.'});
   }
 });
