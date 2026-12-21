@@ -22,8 +22,8 @@ test('locks shipping, prices the verified cart once using the existing KVN Strip
  assert.equal(f.config.shipping_address_collection,undefined);
  assert.equal(f.config.customer_update,undefined);
  assert.equal(f.config.automatic_tax.enabled,true);
- assert.equal(f.config.payment_intent_data.shipping.address.postal_code,'30303');
- assert.deepEqual(f.config.payment_intent_data.shipping,f.customer.shipping);
+ assert.equal(f.config.payment_intent_data.shipping,undefined);
+ assert.equal(f.customer.shipping.address.postal_code,'30303');
  assert.equal(f.opts.idempotencyKey,'kvn-pod-session:sho_fixed');
  await f.run(body);assert.deepEqual(f.counts(),[1,1]);
  await assert.rejects(f.run({...body,cart:[{...bundle,teeSize:'L'}]}),/changed/i);
