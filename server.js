@@ -84,6 +84,8 @@ import { setLeaderStatus,assignTeamMember,endTeamAssignment } from './lib/discip
 import { createCommunityBonus,reverseCommunityBonusForCommission } from './lib/disciple-community-bonus.js';
 import { awardLeaderBundle,inviteMemberBundle } from './lib/disciple-bundles.js';
 import { publicShopCatalog } from './lib/shop-catalog.js';
+import { createPodCheckout } from './lib/shop-pod-checkout.js';
+import { POD_PROGRAM, POD_SIZES } from './lib/shop-pod.js';
 import { reserveShopInventory } from './lib/shop-inventory.js';
 import { assertShopSalesOpen, buildShopCheckoutSession, normalizeShopCart, normalizeSponsoredShirtCart, ShopCheckoutError } from './lib/shop-checkout.js';
 import { expireShopSession, finalizeShopSession, refundShopOrder } from './lib/shop-finalize.js';
@@ -288,6 +290,29 @@ app.get('/api/donations/session',async(req,res)=>{
   }catch(error){res.status(400).json({error:'Unable to verify contribution.'});}
 });
 
+// Drop 001 print-on-demand is separate from the legacy numbered tee and event inventory.
+const startPodCheckout=createPodCheckout({readStore,writeStore,id,stripe});
+const podCheckoutLimits=new Map();
+app.post('/api/shop/drop001-checkout',async(req,res)=>{
+  res.set('Cache-Control','no-store');
+  const client=commerceClientIdentity(req);
+  if(req.get('origin')!=='https://kvnlive.com'||!client.startsWith('bridge:'))return res.status(403).json({error:'Please use the KV Apparel shop.'});
+  const now=Date.now();
+  for(const [key,entry] of podCheckoutLimits)if(entry.until<=now)podCheckoutLimits.delete(key);
+  const entry=podCheckoutLimits.get(client)||{count:0,until:now+60_000};
+  if(entry.count>=12)return res.status(429).json({error:'Please wait a minute before trying checkout again.'});
+  entry.count++;podCheckoutLimits.set(client,entry);
+  try{
+    const result=await startPodCheckout(req.body,String(req.body?.discipleCode||'').trim().toUpperCase());
+    return res.status(201).json(result);
+  }catch(error){
+    if(Number.isInteger(error?.statusCode)&&[400,409,503].includes(error.statusCode)&&!error.type)return res.status(error.statusCode).json({error:error.message});
+    // Do not expose addresses or Stripe diagnostics in the buyer response or logs.
+    console.error('Drop 001 Stripe checkout failed',String(error?.code||error?.type||'checkout'));
+    return res.status(503).json({error:error?.code==='customer_tax_location_invalid'?'Please check your shipping address and ZIP code.':'Unable to open Stripe checkout. Please try again.'});
+  }
+});
+
 app.use('/api/shop/checkout',(req,res,next)=>{if(req.headers.origin==='https://kvnlive.com'){res.set({'Access-Control-Allow-Origin':'https://kvnlive.com','Access-Control-Allow-Methods':'POST, OPTIONS','Access-Control-Allow-Headers':'Content-Type','Vary':'Origin'});if(req.method==='OPTIONS')return res.sendStatus(204);}next();});
 app.post('/api/shop/checkout',customerCheckout.middleware('apparel'),async(req,res)=>{
   try{
@@ -329,7 +354,7 @@ app.post('/api/shop/checkout',customerCheckout.middleware('apparel'),async(req,r
 app.get('/api/shop/orders/:id/receipt',(req,res)=>{
   const order=readStore().shopOrders.find(item=>item.id===req.params.id&&item.stripeSessionId===String(req.query.session_id||''));
   if(!order||order.status!=='paid')return res.status(404).json({error:'Paid shop order not found.'});
-  res.set('Cache-Control','no-store').json({order:{id:order.id,status:order.status,fulfillmentStatus:order.fulfillmentStatus,items:order.items,collectorNumbers:order.collectorNumbers,merchandiseSubtotal:order.merchandiseSubtotal,shippingAmount:order.shippingAmount,taxAmount:order.taxAmount,amountTotal:order.amountTotal,fulfillmentMethod:order.fulfillmentMethod||'shipping'}});
+  res.set('Cache-Control','no-store').json({order:{id:order.id,status:order.status,fulfillmentStatus:order.fulfillmentStatus,items:order.items,collectorNumbers:order.collectorNumbers,merchandiseSubtotal:order.merchandiseSubtotal,shippingAmount:order.shippingAmount,taxAmount:order.taxAmount,amountTotal:order.amountTotal,fulfillmentMethod:order.fulfillmentMethod||'shipping',...(order.program===POD_PROGRAM?{shippingService:order.shippingService,shipWithinHours:48}:{})}});
 });
 
 const safeUser = u => u ? ({id:u.id,name:u.name,email:u.email,role:u.role,organizationId:u.organizationId,permissions:u.permissions||[]}) : null;
@@ -517,7 +542,7 @@ app.get('/api/shop/orders',auth,owner,(req,res)=>{const d=readStore();const stat
 app.get('/api/shop/orders.csv',auth,owner,(req,res)=>{const d=readStore();res.type('text/csv').set('Content-Disposition','attachment; filename="kvn-shop-orders.csv"').send(shopOrdersCsv(d.shopOrders));});
 app.post('/api/shop/orders/:id/resend',auth,owner,async(req,res)=>{const d=readStore(),order=d.shopOrders.find(item=>item.id===req.params.id);if(!order)return res.status(404).json({error:'Shop order not found.'});const confirmationEmail=await deliverShopConfirmation({order,apiKey:process.env.RESEND_API_KEY,from:process.env.SHOP_EMAIL_FROM||'Kingdom Vibe Shop <shop@tickets.kvnlive.com>',force:true});const latest=readStore();latest.shopAudit.push({id:id('sha'),orderId:order.id,action:'confirmation_resend',userId:req.user.id,createdAt:new Date().toISOString()});writeStore(latest);persistShopEmail(order);res.status(confirmationEmail.status==='sent'?200:502).json({confirmationEmail});});
 app.post('/api/shop/orders/:id/ship',auth,owner,(req,res)=>{const d=readStore(),order=d.shopOrders.find(item=>item.id===req.params.id);if(!order)return res.status(404).json({error:'Shop order not found.'});const carrier=String(req.body.carrier||'').trim(),trackingNumber=String(req.body.trackingNumber||'').trim();if(!carrier||!trackingNumber)return res.status(400).json({error:'Carrier and tracking number are required.'});if(order.status!=='paid'||order.items.some(i=>['shipped','picked_up','cancelled','issue'].includes(i.fulfillment?.state)))return res.status(409).json({error:'Resolve item fulfillment in Shop before shipping this order.'});for(const item of order.items)item.fulfillment={...item.fulfillment,state:'shipped',revision:(item.fulfillment?.revision||0)+1,carrier,trackingNumber,updatedAt:new Date().toISOString()};order.fulfillmentStatus='shipped';order.carrier=carrier;order.trackingNumber=trackingNumber;order.shippedAt=new Date().toISOString();d.shopAudit.push({id:id('sha'),orderId:order.id,action:'shipped',userId:req.user.id,meta:{carrier,trackingNumber},createdAt:order.shippedAt});writeStore(d);res.json({order});});
-app.patch('/api/shop/orders/:id/size',auth,owner,(req,res)=>{const d=readStore(),order=d.shopOrders.find(item=>item.id===req.params.id);if(!order)return res.status(404).json({error:'Shop order not found.'});if(order.fulfillmentStatus!=='awaiting_fulfillment')return res.status(409).json({error:'Only unfulfilled orders can change size.'});const index=Number(req.body.itemIndex),size=String(req.body.size||''),line=order.items[index],product=d.shopProducts.find(item=>item.id===line?.productId);if(line?.fulfillment&& !['ready','needs_size','legacy_not_tracked'].includes(line.fulfillment.state))return res.status(409).json({error:'Only unfulfilled items can change size.'});if(!line||!product?.sizes.includes(size))return res.status(400).json({error:'Choose a valid order item and size.'});if(Number(product.sizeInventory[size]||0)<line.quantity)return res.status(409).json({error:`Only ${Number(product.sizeInventory[size]||0)} ${size} remaining.`});product.sizeInventory[size]-=line.quantity;product.sizeInventory[line.size]+=line.quantity;const prior=line.size;line.size=size;d.shopAudit.push({id:id('sha'),orderId:order.id,action:'size_changed',userId:req.user.id,meta:{prior,size,index},createdAt:new Date().toISOString()});writeStore(d);res.json({order});});
+app.patch('/api/shop/orders/:id/size',auth,owner,(req,res)=>{const d=readStore(),order=d.shopOrders.find(item=>item.id===req.params.id);if(!order)return res.status(404).json({error:'Shop order not found.'});if(order.fulfillmentStatus!=='awaiting_fulfillment')return res.status(409).json({error:'Only unfulfilled orders can change size.'});const index=Number(req.body.itemIndex),size=String(req.body.size||''),line=order.items[index],product=d.shopProducts.find(item=>item.id===line?.productId);if(line?.fulfillment&& !['ready','needs_size','legacy_not_tracked'].includes(line.fulfillment.state))return res.status(409).json({error:'Only unfulfilled items can change size.'});const pod=order.program===POD_PROGRAM;if(!line||!(pod?POD_SIZES:product?.sizes)?.includes(size))return res.status(400).json({error:'Choose a valid order item and size.'});if(!pod&&line.size!==size){if(Number(product.sizeInventory[size]||0)<line.quantity)return res.status(409).json({error:`Only ${Number(product.sizeInventory[size]||0)} ${size} remaining.`});product.sizeInventory[size]-=line.quantity;product.sizeInventory[line.size]+=line.quantity;}const prior=line.size;line.size=size;d.shopAudit.push({id:id('sha'),orderId:order.id,action:'size_changed',userId:req.user.id,meta:{prior,size,index},createdAt:new Date().toISOString()});writeStore(d);res.json({order});});
 app.post('/api/shop/orders/:id/refund',auth,owner,async(req,res)=>{const snapshot=readStore(),order=snapshot.shopOrders.find(item=>item.id===req.params.id);if(!order)return res.status(404).json({error:'Shop order not found.'});if(order.status==='refunded')return res.json({order});if(!stripe)return res.status(503).json({error:'Stripe is not configured.'});const session=await stripe.checkout.sessions.retrieve(order.stripeSessionId);if(!session.payment_intent)return res.status(409).json({error:'No payment intent available.'});const refund=await stripe.refunds.create({payment_intent:session.payment_intent},{idempotencyKey:`shop-refund:${order.id}`});const latest=readStore(),current=latest.shopOrders.find(item=>item.id===order.id);if(!current)return res.status(409).json({error:'Shop order changed while refunding. Stripe refund was submitted; review the order before retrying.'});const wasRefunded=current.status==='refunded';if(refund.status!=='succeeded')return res.status(409).json({error:'Refund is not confirmed. Review Stripe before retrying.'});refundShopOrder(latest,current.id,{refund});if(!wasRefunded)latest.shopAudit.push({id:id('sha'),orderId:current.id,action:'refunded',userId:req.user.id,createdAt:new Date().toISOString()});writeStore(latest);res.json({order:current});});
 
 registerAccountsOverview(app,{auth,owner,readStore,writeStore,memberAuth,baseUrl,id});
