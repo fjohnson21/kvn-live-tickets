@@ -14,6 +14,7 @@ import {reconcileCrmContacts} from './lib/crm-records.js';
 import {kapLogin,kapUser} from './lib/kap-staff.mjs';
 import {createLuxrideNotifications} from './lib/luxride-notifications.js';
 import {registerLuxrideBridge,forwardLuxrideEvent} from './lib/luxride-bridge.js';
+import {registerLuxreBridge,isLuxreObject} from './lib/luxre-stripe-bridge.js';
 import {shirtFulfillmentMethod} from './lib/shirt-fulfillment.js';
 import { enrollMinistryAmbassador } from './lib/ministry-ambassador.js';
 import {closePublicCompOffer,ticketCapacity} from './lib/admission-transition.js';
@@ -149,6 +150,7 @@ registerEngagementWebhook(app,{store:marketingEngagement});
 // Stripe webhook must receive the raw request body before JSON parsing.
 const luxrideNotifications=createLuxrideNotifications({readStore,writeStore,txtClient:smsTxt180Client,twilioClient:smsTwilioClient});
 registerLuxrideBridge(app,{express,stripe,notifications:luxrideNotifications});
+registerLuxreBridge(app,{express,stripe});
 const districtWebhook=registerDistrict(app,{express,stripe,dataDir:runtimeDataDir});
 registerDistrictAlerts(app,{express,verify:verifyDistrict,dataDir:runtimeDataDir,readStore});
 app.post('/api/webhook', express.raw({type:'application/json'}), async (req,res)=>{
@@ -156,6 +158,8 @@ app.post('/api/webhook', express.raw({type:'application/json'}), async (req,res)
     if (!stripe || !process.env.STRIPE_WEBHOOK_SECRET) return res.status(503).send('Webhook not configured');
     const sig=req.headers['stripe-signature'];
     const event=stripe.webhooks.constructEvent(req.body,sig,process.env.STRIPE_WEBHOOK_SECRET);
+    // LuxRE has its own verified webhook on its Site; never finalize its checkout as KVN.
+    if(isLuxreObject(event.data?.object))return res.json({received:true});
     if(districtWebhook(event))return res.json({received:true});
     if(await reservedUpgrades.stripeWebhook(event))return res.json({received:true});
     if(await forwardLuxrideEvent(event))return res.json({received:true});
