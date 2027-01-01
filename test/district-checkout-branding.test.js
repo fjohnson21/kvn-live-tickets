@@ -11,7 +11,8 @@ import {buildShopCheckoutSession} from '../lib/shop-checkout.js';
 
 const address={name:'Sample Buyer',line1:'123 Sample Rd',city:'Atlanta',state:'GA',postal_code:'30303'};
 const normalized={name:'Sample Buyer',address:{line1:'123 Sample Rd',city:'Atlanta',state:'GA',postal_code:'30303',country:'US'}};
-const brand={display_name:'122 District',icon:{type:'url',url:'https://122district.com/logo.png'},button_color:'#111111',background_color:'#ffffff',border_style:'rectangular'};
+const legacyBrand={display_name:'122 District',icon:{type:'url',url:'https://122district.com/logo.png'},button_color:'#111111',background_color:'#ffffff',border_style:'rectangular'};
+const brand={...legacyBrand,logo:{type:'url',url:'https://122district.com/logo.png'}};
 const version='2026-02-25.clover';
 const storefront='https://122district.com';
 const email='buyer@example.test';
@@ -24,7 +25,7 @@ function fixture(t,provider={}){
  t.after(()=>rmSync(dir,{recursive:true,force:true}));
  let route;
  const customers=[],creates=[],retrieves=[],sessions=new Map();
- const stripe={customers:{create:async(params,options)=>{
+ const stripe={accounts:{retrieve:async()=>({id:'acct_synthetic'})},tax:{settings:{retrieve:async()=>({status:'pending',livemode:false,status_details:{pending:{missing_fields:['head_office']}}})}},customers:{create:async(params,options)=>{
   customers.push(structuredClone({params,options}));return {id:'cus_synthetic'};
  }},checkout:{sessions:{
   create:async(params,options)=>{
@@ -45,7 +46,17 @@ function fixture(t,provider={}){
  const create=(cart=bundle,extra={})=>({action:'create',attempt:randomUUID(),cart,shipping:address,storefront,...extra});
  const file=id=>join(dir,'district122-orders',id+'.json');
  const stored=id=>JSON.parse(readFileSync(file(id),'utf8'));
- return {request,create,customers,creates,retrieves,sessions,hook,stored,file,dir};
+ function seedV1(input){
+  const included=input.shipping!==undefined;
+  const data=quote(input.cart,included?0:800);
+  const identity=included?['buyer',input.attempt,data.items,'ground-included',normalized,storefront,email]:['buyer',input.attempt,data.items];
+  const id='d122_'+createHash('sha256').update(JSON.stringify(identity)).digest('hex');
+  const order={...data,id,uid:'buyer',buyerEmail:email,status:'pending',created:Date.now(),checkoutBranding:'district-v1',...(included?{shipping:normalized,shippingAmount:0,storefront}:{})};
+  mkdirSync(join(dir,'district122-orders'),{recursive:true});
+  writeFileSync(file(id),JSON.stringify(order));
+  return id;
+ }
+ return {request,create,customers,creates,retrieves,sessions,hook,stored,file,dir,seedV1};
 }
 function total(params){
  return params.line_items.reduce((sum,item)=>sum+item.quantity*item.price_data.unit_amount,0)
@@ -61,6 +72,7 @@ test('new shipping-inclusive branded District checkouts keep server-owned totals
   const {id}=first.data;
   const {params,options}=f.creates.at(-1);
   assert.deepEqual(params.branding_settings,brand);
+  assert.equal(f.stored(id).checkoutBranding,'district-v2');
   assert.deepEqual(options,{idempotencyKey:id,apiVersion:version});
   const {branding_settings,...unbranded}=params;
   assert.deepEqual(unbranded,sessionParams(f.stored(id),'cus_synthetic',storefront));
@@ -125,15 +137,16 @@ test('branded included payment still requires matching order, amounts, completed
  assert.equal((await f.request({action:'status',orderId:id,uid:'other'})).code,404);
 });
 
-test('definitive branding rejection persists an unchanged same-key fallback across an interrupted response',async t=>{
+test('previous v1 orders preserve the original same-key fallback across an interrupted response',async t=>{
  const f=fixture(t,{create:async(_call,n)=>{if(n===1)throw rejection;if(n===2)throw Error('synthetic timeout')}});
  const input=f.create();
+ f.seedV1(input);
  assert.equal((await f.request(input)).code,503);
  assert.equal(f.creates.length,2);
  const [first,fallback]=f.creates;
  const id=first.options.idempotencyKey;
  const {branding_settings,...original}=first.params;
- assert.deepEqual(branding_settings,brand);
+ assert.deepEqual(branding_settings,legacyBrand);
  assert.deepEqual(fallback,{params:original,options:{idempotencyKey:id}});
  assert.equal(f.stored(id).checkoutBranding,'default');
  const again=await f.request(input);
@@ -146,6 +159,62 @@ test('definitive branding rejection persists an unchanged same-key fallback acro
  await f.request(input);assert.equal(f.creates.length,3);
 });
 
+test('new v2 orders never switch to shared branding on a definitive logo or icon rejection',async t=>{
+ for(const param of ['branding_settings[logo][url]','branding_settings[icon][url]','branding_settings.display_name']){
+  const f=fixture(t,{create:async(_call,n)=>{if(n===1)throw {...rejection,param}}});
+  const input=f.create();
+  const rejected=await f.request(input);
+  assert.equal(rejected.code,503);
+  assert.deepEqual(rejected.data,{error:'unavailable'});
+  assert.equal(f.creates.length,1);
+  const first=f.creates[0];
+  const id=first.options.idempotencyKey;
+  assert.deepEqual(first.params.branding_settings,brand);
+  assert.equal(f.stored(id).checkoutBranding,'district-v2');
+  assert.equal(f.stored(id).session,undefined);
+  assert.equal(f.stored(id).status,'pending');
+  const retry=await f.request(input);
+  assert.equal(retry.code,200);
+  assert.equal(retry.data.id,id);
+  assert.equal(f.creates.length,2);
+  assert.deepEqual(f.creates[1],first);
+  assert.deepEqual(f.customers[0],f.customers[1]);
+  assert.equal(total(first.params),12200);
+  assert.deepEqual(first.params.automatic_tax,{enabled:true});
+  assert.equal((await f.request(input)).code,200);
+  assert.equal(f.creates.length,2);
+ }
+});
+
+test('new compatibility checkout without an address retains $8 shipping and v2 branding',async t=>{
+ const f=fixture(t);
+ const result=await f.request(f.create(bundle,{shipping:undefined}));
+ assert.equal(result.code,200);
+ assert.equal(result.data.shippingIncluded,undefined);
+ const {params,options}=f.creates[0];
+ assert.deepEqual(params.branding_settings,brand);
+ assert.equal(options.apiVersion,version);
+ assert.equal(f.stored(result.data.id).checkoutBranding,'district-v2');
+ assert.equal(total(params),13000);
+ assert.equal(params.shipping_options[0].shipping_rate_data.fixed_amount.amount,800);
+ assert.equal(f.customers.length,0);
+});
+
+test('signed owner-only readiness reports merchant identity, mode and tax missing fields without creating records',async t=>{
+ const f=fixture(t);
+ assert.equal((await f.request({action:'readiness'})).code,403);
+ const result=await f.request({action:'readiness',email:'frank@kingdomalliancepartners.com'});
+ assert.equal(result.code,200);
+ assert.equal(result.data.tax,'pending');
+ assert.equal(result.data.stripeAccountId,'acct_synthetic');
+ assert.equal(result.data.livemode,false);
+ assert.deepEqual(result.data.taxMissingFields,['head_office']);
+ assert.equal(result.data.brandingRevision,'district-v2');
+ assert.equal(f.customers.length,0);
+ assert.equal(f.creates.length,0);
+ assert.equal((await f.request({action:'readiness',email:'frank@kingdomalliancepartners.com'},'0')).code,403);
+});
+
 test('ambiguous, unrelated and idempotency failures never downgrade branding or change the request',async t=>{
  for(const error of [Error('timeout'),{...rejection,statusCode:500},{...rejection,param:'customer'},{...rejection,param:'branding_settings_unrelated'},{...rejection,type:'StripeIdempotencyError'}]){
   const f=fixture(t,{create:async()=>{throw error}});
@@ -153,7 +222,7 @@ test('ambiguous, unrelated and idempotency failures never downgrade branding or 
   assert.equal((await f.request(input)).code,503);assert.equal(f.creates.length,1);
   assert.equal((await f.request(input)).code,503);assert.equal(f.creates.length,2);
   assert.deepEqual(f.creates[0],f.creates[1]);
-  assert.equal(f.stored(f.creates[0].options.idempotencyKey).checkoutBranding,'district-v1');
+  assert.equal(f.stored(f.creates[0].options.idempotencyKey).checkoutBranding,'district-v2');
  }
 });
 
@@ -187,12 +256,14 @@ test('historical $8 orders reuse existing sessions or the original create reques
  assert.equal(readFileSync(f.file(id),'utf8'),paid);
 });
 
-test('a new compatibility checkout without a validated address still uses $8 shipping, even on branding fallback',async t=>{
+test('previous v1 compatibility checkout without a validated address retains $8 shipping, even on branding fallback',async t=>{
  const f=fixture(t,{create:async(_call,n)=>{if(n===1)throw rejection}});
- const result=await f.request(f.create(bundle,{shipping:undefined}));
+ const input=f.create(bundle,{shipping:undefined});
+ f.seedV1(input);
+ const result=await f.request(input);
  assert.equal(result.code,200);assert.equal(result.data.shippingIncluded,undefined);
  const [branded,fallback]=f.creates;
- assert.deepEqual(branded.params.branding_settings,brand);
+ assert.deepEqual(branded.params.branding_settings,legacyBrand);
  assert.equal(branded.options.apiVersion,version);
  const {branding_settings,...original}=branded.params;
  assert.deepEqual(fallback,{params:original,options:{idempotencyKey:result.data.id}});
@@ -241,6 +312,8 @@ test('Stripe SDK wire capture: District branding version and shipping do not lea
  assert.equal(district.version,version);assert.equal(district.key,data.id);
  assert.equal(district.params['branding_settings[display_name]'],'122 District');
  assert.equal(district.params['branding_settings[icon][url]'],brand.icon.url);
+ assert.equal(district.params['branding_settings[logo][url]'],brand.logo.url);
+ assert.equal(district.params['branding_settings[logo][type]'],'url');
  assert.equal(district.params['branding_settings[button_color]'],brand.button_color);
  assert.equal(district.params['branding_settings[background_color]'],brand.background_color);
  assert.equal(district.params['branding_settings[border_style]'],brand.border_style);
@@ -253,3 +326,4 @@ test('Stripe SDK wire capture: District branding version and shipping do not lea
  assert.equal(before.params['metadata[order_type]'],'apparel');
  assert.ok(!Object.keys(before.params).some(k=>k.startsWith('branding_settings')));
 });
+
